@@ -1,0 +1,385 @@
+face "dsh-whale" {
+  meta { owl: 30; description: "DSH Go 鲸娘像素工作台：连接真实 DeepSeek Harness 会话，显示工具事件、任务清单与工作状态" }
+  page: -3
+  requires { pacman: ["python"] }
+  fps: modes.saver ? 8 : 20
+  padding: 0
+  background: color0
+
+  state selected = "" persist
+  state showSessions = false
+  state showSetup = false
+  state draft = ""
+  state reply = null
+  state lastTouch = 0
+
+  source now = clock every 1s
+  source modes = android.modes
+  source snap = cmd("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py snapshot ${sh(selected)}") every 1s json timeout 15s
+
+  let connected = snap.connected == true
+  let activeId = snap.selected.id ?? ""
+  let events = snap.events ?? []
+  let todos = snap.todos ?? []
+  let mood = connected && snap.mood == "sleeping" && now - lastTouch < 2 ? "waking" : connected ? (snap.mood ?? "idle") : "idle"
+  let tier = snap.tier ?? 0
+  let shortScreen = (tileHeight ?? 900) < 700
+  let moodLabel = !connected ? "等待连接" : mood == "thinking" ? "思考中" : mood == "working" ? "正在敲代码" : mood == "juggling" ? "调度子代理" : mood == "notification" ? "等你确认" : mood == "attention" ? "任务完成" : mood == "error" ? "遇到问题" : mood == "sweeping" ? "整理上下文" : mood == "sleeping" ? "休息中" : mood == "waking" ? "醒来啦" : "待命"
+  let moodColor = !connected ? muted : mood == "error" ? red : mood == "notification" ? yellow : mood == "attention" ? green : mood == "sleeping" ? muted : accent
+
+  let frameRoot = "~/.config/omalauncher/widgets/.dsh-whale/frames"
+  let pixelFont = "~/.config/omalauncher/widgets/.dsh-whale/zpix.ttf"
+  let pixelPanel = alpha(mix(background, color0, 0.58), 0.96)
+  let pixelPanelAlt = alpha(mix(background, blue, 0.09), 0.94)
+  let pixelBorder = mix(accent, color0, 0.38)
+
+  let spec = mood == "thinking" ? {id: "thinking", w: 55, h: 60, total: 3400, frames: [0, 1, 2, 3, 4, 5, 6, 7, 8, 6, 9, 10, 11, 12, 13, 14, 15]} :
+    mood == "working" && tier >= 3 ? {id: "building", w: 63, h: 59, total: 2520, frames: range(24)} :
+    mood == "working" && tier == 2 ? {id: "music", w: 55, h: 50, total: 1200, frames: range(8)} :
+    mood == "working" ? {id: "typing", w: 53, h: 57, total: 2340, frames: range(14)} :
+    mood == "juggling" && tier >= 2 ? {id: "conducting", w: 68, h: 60, total: 1800, frames: range(12)} :
+    mood == "juggling" ? {id: "music", w: 55, h: 50, total: 1200, frames: range(8)} :
+    mood == "attention" ? {id: "happy", w: 59, h: 55, total: 1520, frames: range(11)} :
+    mood == "notification" ? {id: "notification", w: 52, h: 52, total: 880, frames: [0, 1, 2, 3, 4, 1, 5, 6]} :
+    mood == "error" ? {id: "error", w: 57, h: 57, total: 1480, frames: range(10)} :
+    mood == "sweeping" ? {id: "compacting", w: 66, h: 59, total: 1740, frames: range(10)} :
+    mood == "sleeping" ? {id: "sleeping", w: 51, h: 57, total: 1980, frames: range(6)} :
+    mood == "waking" ? {id: "waking", w: 55, h: 50, total: 1880, frames: range(10)} :
+    {id: "idle", w: 52, h: 49, total: 5280, frames: [0, 1, 2, 3, 4, 5, 6, 7, 0, 8, 9, 10, 11, 12, 6, 7, 0, 7, 6, 7, 0]}
+
+  on reply {
+    if value.ok && value.value.sessionId != null {
+      selected = value.value.sessionId
+      showSessions = false
+    }
+  }
+
+  component Whale() {
+    Canvas {
+      fill: true
+      onTap: lastTouch = now
+      let p = clamp(floor(min((width - 24) / 69, (height - 24) / 66)), 2, 6)
+      let fw = spec.w * p
+      let fh = spec.h * p
+      let frame = floor((time * 1000 % spec.total) / (spec.total / len(spec.frames)))
+      let art = spec.frames[frame]
+      let dx = (width - fw) / 2
+      let dy = (height - fh) / 2 + p * 2
+
+      for y in range(0, floor(height), 4) {
+        rect(0, y, width, 1, fill: alpha(foreground, 0.025))
+      }
+      for x in range(0, floor(width), 32) {
+        rect(x, 0, 1, height, fill: alpha(accent, 0.025))
+      }
+      for i in range(24) {
+        let bx = floor(hash(i, 4) * width / 4) * 4
+        let by = floor((hash(i, 8) * height - time * (3 + i % 3) + height * 2) % height / 4) * 4
+        rect(bx, by, i % 3 == 0 ? 4 : 2, 2, fill: alpha(cyan, 0.12 + 0.16 * abs(sin(time + i))))
+      }
+      for i in range(4) {
+        let y = floor((height * 0.76 + i * 7) / 4) * 4
+        for k in range(32) {
+          let wy = y + floor(sin(time * 1.1 + k * 0.7 + i) * 1.5) * 2
+          if (k + i) % 2 == 0 {
+            rect(floor(k * width / 32), wy, ceil(width / 32) + 1, 2, fill: alpha(accent, 0.18 - i * 0.03))
+          }
+        }
+      }
+      rect(8, 8, 24, 2, fill: pixelBorder)
+      rect(8, 8, 2, 24, fill: pixelBorder)
+      rect(width - 32, 8, 24, 2, fill: pixelBorder)
+      rect(width - 10, 8, 2, 24, fill: pixelBorder)
+      rect(dx + fw * 0.12, dy + fh - p * 2, fw * 0.76, p * 2, fill: alpha(color0, 0.55))
+      image("${frameRoot}/${spec.id}-${art}.png", dx, dy, fw, fh)
+      if mood == "working" || mood == "thinking" {
+        for i in range(3) {
+          rect(width / 2 + 44 + i * 10, 20 - floor(abs(sin(time * 2 + i * 0.5)) * 2) * 2, 4, 4, fill: alpha(accent, 0.35 + i * 0.2))
+        }
+      }
+    }
+  }
+
+  component Stat(label, value, tint = foreground) {
+    Column {
+      weight: 1
+      gap: 1
+      align: center
+      Text { font: pixelFont; text: value; style: title; color: tint; maxLines: 1 }
+      Text { font: pixelFont; text: label; style: label; color: muted; align: center }
+    }
+  }
+
+  component EventLine(e) {
+    Row {
+      gap: 10
+      align: top
+      Text { font: pixelFont; text: fmtTime(e.time / 1000, "HH:mm:ss"); style: small; color: muted }
+      Column {
+        weight: 1
+        gap: 2
+        Row {
+          gap: 6
+          Text { font: pixelFont; text: "■"; fontSize: 9; color: e.label == "任务失败" || e.label == "工具失败" ? red : e.label == "等待确认" ? yellow : e.label == "任务完成" ? green : accent }
+          Text { font: pixelFont; text: e.label; style: small; bold: true; color: foreground }
+        }
+        Text { font: pixelFont; text: e.detail; style: small; color: muted; maxLines: 2 }
+      }
+    }
+  }
+
+  Column {
+    fill: true
+    gap: 10
+    padding: [16, 10, 16, 0]
+
+    Row {
+      fill: width
+      align: center
+      gap: 10
+      Column {
+        weight: 1
+        gap: 0
+        Text { font: pixelFont; text: "DSH // WHALE.EXE"; style: title; color: foreground; maxLines: 1 }
+        Row {
+          gap: 6
+          align: center
+          Text { font: pixelFont; text: "■"; fontSize: 9; color: connected ? green : muted }
+          Text { font: pixelFont; text: connected ? "已连接 · ${snap.running ?? 0} 个运行中" : "DSHarness 未连接"; style: small; color: muted }
+        }
+      }
+      if connected {
+        Text { font: pixelFont; text: showSessions ? "返回" : "会话"; style: small; color: accent; padding: [8, 5]; onTap: showSessions = !showSessions }
+      }
+      Text { font: pixelFont; text: "连接"; style: small; color: muted; padding: [8, 0, 8, 5]; onTap: showSetup = !showSetup }
+    }
+
+    if showSetup {
+      Column {
+        fill: width
+        gap: 8
+        padding: 14
+        background: pixelPanelAlt
+        border: 2
+        borderColor: accent
+        radius: 0
+        Row {
+          align: center
+          Text { font: pixelFont; text: "连接真实 DSH 会话"; style: title; weight: 1 }
+          Text { font: pixelFont; text: "关闭"; style: small; color: muted; onTap: showSetup = false }
+        }
+        Text { font: pixelFont; text: "1. 在终端运行 dsh web，复制它输出的完整地址（包含 token）。"; style: small; maxLines: 3 }
+        Text { font: pixelFont; text: "2. 写入 ~/.config/dsh-whale/config.json："; style: small; maxLines: 2 }
+        Text { font: pixelFont; text: '{"launchUrl":"http://127.0.0.1:3080/?token=..."}'; fontSize: 10; color: cyan }
+        Text { font: pixelFont; text: "文件权限应为 600。令牌不会写进 OWL。鲸娘素材归 DSH Go / DSH-TUI 原作者所有；Zpix 字体由 SolidZORO 授权个人项目使用。"; style: small; color: muted; maxLines: 3 }
+        Row {
+          gap: 8
+          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "编辑配置"; onTap: terminal("mkdir -p ~/.config/dsh-whale && chmod 700 ~/.config/dsh-whale && touch ~/.config/dsh-whale/config.json && chmod 600 ~/.config/dsh-whale/config.json && omarchy-edit ~/.config/dsh-whale/config.json") }
+          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "重试"; onTap: { showSetup = false; refresh() } }
+        }
+      }
+    }
+
+    if !connected {
+      Box {
+        weight: 1
+        fill: width
+        background: pixelPanel
+        border: 2
+        borderColor: pixelBorder
+        radius: 0
+        clip: true
+        Whale { }
+        Column {
+          align: center
+          padding: 18
+          Text { font: pixelFont; text: "鲸娘等待上岗"; style: title; color: foreground }
+          Text { font: pixelFont; text: "连接后会跟随真实 session 切换动作"; style: small; color: muted }
+        }
+      }
+      Column {
+        fill: width
+        gap: 8
+        padding: 14
+        background: pixelPanelAlt
+        radius: 0
+        Text { font: pixelFont; text: snap.error ?? "正在连接…"; style: body; color: foreground }
+        Text { font: pixelFont; text: "运行 dsh web，将带 token 的完整地址保存到本机配置。点右上角「连接」查看格式。"; style: small; color: muted; maxLines: 3 }
+        Row {
+          gap: 8
+          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "连接指南"; onTap: showSetup = true }
+          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "刷新"; onTap: refresh() }
+        }
+      }
+    } else if showSessions {
+      Column {
+        weight: 1
+        fill: width
+        gap: 8
+        scroll: true
+        Row {
+          align: center
+          Text { font: pixelFont; text: "选择会话"; style: title; weight: 1 }
+          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "新建"; onTap: reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py create") }
+        }
+        if len(snap.sessions ?? []) == 0 {
+          Column {
+            padding: 24
+            align: center
+            gap: 8
+            Text { font: pixelFont; text: "还没有会话"; style: title }
+            Text { font: pixelFont; text: "新建一个，鲸娘就可以开始工作。"; style: muted }
+          }
+        }
+        for s in snap.sessions ?? [] key s.id {
+          Row {
+            fill: width
+            gap: 10
+            padding: 12
+            background: s.id == activeId ? alpha(accent, 0.14) : pixelPanel
+            border: s.id == activeId ? 2 : 0
+            borderColor: accent
+            radius: 0
+            align: center
+            onTap: { selected = s.id; showSessions = false }
+            Text { font: pixelFont; text: "■"; color: s.running ? green : muted; fontSize: 10 }
+            Column {
+              weight: 1
+              gap: 3
+              Text { font: pixelFont; text: s.title; bold: s.id == activeId; maxLines: 1 }
+              Text { font: pixelFont; text: "${s.model} · ${fmtAgo(s.updatedAt / 1000, now)}"; style: small; color: muted; maxLines: 1 }
+            }
+            Text { font: pixelFont; text: s.running ? "运行中" : "打开"; style: small; color: s.running ? green : accent }
+          }
+        }
+      }
+    } else {
+      Row {
+        fill: width
+        gap: 10
+        align: center
+        padding: [10, 12]
+        background: pixelPanel
+        radius: 0
+        Column {
+          weight: 1
+          gap: 3
+          Text { font: pixelFont; text: snap.selected.title ?? "未选择会话"; bold: true; maxLines: 1 }
+          Text { font: pixelFont; text: "${snap.selected.model ?? "默认模型"} · ${snap.selected.cwd ?? ""}"; style: small; color: muted; maxLines: 1 }
+        }
+        if snap.selected.running {
+          Text { font: pixelFont; text: "LIVE"; style: small; color: green }
+        }
+      }
+
+      Box {
+        weight: 1
+        fill: width
+        background: pixelPanelAlt
+        border: 2
+        borderColor: pixelBorder
+        radius: 0
+        clip: true
+        Whale { }
+        Column {
+          padding: [14, 12]
+          gap: 3
+          Text { font: pixelFont; text: "STATE // 当前状态"; fontSize: 9; color: muted; letterSpacing: 1.4 }
+          Text { font: pixelFont; text: moodLabel; style: title; color: moodColor }
+          if snap.selected.running && (mood == "working" || mood == "thinking") {
+            Text { font: pixelFont; text: "session 正在实时更新"; style: small; color: muted }
+          }
+        }
+      }
+
+      Row {
+        fill: width
+        padding: [8, 4]
+        background: pixelPanel
+        radius: 0
+        Stat { label: "TOKENS"; value: fmtNum(snap.stats.tokens ?? 0, {compact: true}); tint: cyan }
+        Stat { label: "轮次"; value: "${snap.stats.turns ?? 0}" }
+        Stat { label: "步骤"; value: "${snap.stats.steps ?? 0}" }
+        Stat { label: "待办"; value: "${len(todos.filter(t => t.status != "completed"))}"; tint: len(todos.filter(t => t.status != "completed")) > 0 ? yellow : green }
+      }
+
+      if len(todos) > 0 && !shortScreen {
+        Column {
+          fill: width
+          gap: 5
+          padding: [10, 12]
+          background: pixelPanel
+          radius: 0
+          Text { font: pixelFont; text: "任务清单"; style: label; color: muted }
+          for t in todos.take(3) {
+            Row {
+              gap: 8
+              Text { font: pixelFont; text: t.status == "completed" ? "[x]" : t.status == "in_progress" ? "[>]" : "[ ]"; color: t.status == "completed" ? green : t.status == "in_progress" ? accent : muted }
+              Text { font: pixelFont; text: t.content; style: small; color: t.status == "completed" ? muted : foreground; maxLines: 1; weight: 1 }
+            }
+          }
+        }
+      }
+
+      Column {
+        fill: width
+        height: shortScreen ? 130 : 180
+        gap: 7
+        padding: [10, 12]
+        background: pixelPanel
+        radius: 0
+        scroll: true
+        Text { font: pixelFont; text: "WORK LOG // 工作过程"; style: label; color: muted }
+        if len(events) == 0 {
+          Text { font: pixelFont; text: "等待第一条工作事件…"; style: small; color: muted }
+        }
+        for e in reverse(events) key e.seq {
+          EventLine { e: e }
+        }
+      }
+
+      if activeId != "" {
+        Row {
+          fill: width
+          gap: 8
+          align: bottom
+          Input {
+            font: pixelFont
+            text: draft
+            weight: 1
+            placeholder: snap.selected.running ? "插话或排队下一条…" : "给鲸娘派个任务…"
+            onChange: draft = value
+            onSubmit: {
+              if trim(value) != "" {
+                draft = ""
+                reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py prompt ${sh(activeId)} ${sh(value)}")
+              }
+            }
+          }
+          if snap.selected.running {
+            Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "停止"; color: red; onTap: reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py cancel ${sh(activeId)}") }
+          }
+          Button {
+            radius: 0
+            border: 2
+            borderColor: pixelBorder
+            background: pixelPanelAlt
+            text: "发送"
+            onTap: {
+              if trim(draft) != "" {
+                let message = draft
+                draft = ""
+                reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py prompt ${sh(activeId)} ${sh(message)}")
+              }
+            }
+          }
+        }
+      }
+      if reply != null && !reply.ok {
+        Text { font: pixelFont; text: reply.error ?? "操作失败"; style: small; color: red; maxLines: 2 }
+      }
+    }
+
+    Spacer { height: screenInset }
+  }
+}
