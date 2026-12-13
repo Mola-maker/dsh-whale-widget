@@ -61,6 +61,9 @@ face "dsh-whale" {
   state androidActionReply = null
   state androidPairReply = null
   state androidStopReply = null
+  state androidAuxReply = null
+  state androidOcrText = ""
+  state androidDetail = ""
 
   source now = clock every 1s
   source modes = android.modes
@@ -237,6 +240,23 @@ face "dsh-whale" {
       androidJobId = ""
       toast = result.ok ? "控制桥已停止；已完成的操作无法撤销" : result.error
       refresh()
+    }
+  }
+
+  on androidAuxReply {
+    if value != null {
+      let result = parseJson(value)
+      if result.lines != null {
+        androidOcrText = join(result.lines.map(line => line.text), "\n")
+        androidDetail = ""
+        toast = "本机 OCR 完成；识别结果已脱敏"
+      } else if result.recent != null {
+        androidDetail = toJson(result.recent)
+        androidOcrText = ""
+        toast = "诊断记录不含屏幕内容或输入文本"
+      } else {
+        toast = result.ok ? (result.paused == true ? "手机操作已暂停" : result.paused == false ? "手机操作已继续" : "操作完成") : result.error
+      }
     }
   }
 
@@ -685,6 +705,7 @@ face "dsh-whale" {
           Text { font: mono; text: android.paired == true ? "[pair:ok]" : "[pair:--]"; fontSize: 10; color: android.paired == true ? ghGreen : ghMuted }
           Text { font: pixelFont; text: android.canControl == true ? "无障碍与回环服务可用" : (android.error ?? "需要安装 APK、配对并开启无障碍"); style: small; color: android.canControl == true ? ghText : ghMuted; maxLines: 3 }
           Text { font: mono; text: "${android.screen.foreground.package ?? "foreground:--"} · ${android.sdk ?? "API --"}"; fontSize: 9; color: ghCyan; maxLines: 1 }
+          Text { font: mono; text: "OCR:${android.ocr == true ? "ok" : "--"} · overlay:${android.overlay == true ? "ok" : "--"} · shell:${android.shellEnabled == true ? "app" : "off"}"; fontSize: 8; color: ghMuted; maxLines: 1 }
         }
         Button { text: "打开 APK"; color: ghBlue; onTap: androidApp("mola.whale.controller") }
       }
@@ -730,6 +751,18 @@ face "dsh-whale" {
             }
           }
         }
+        Row {
+          fill: width
+          gap: 5
+          scroll: true
+          Button { text: "OCR 读屏"; color: ghCyan; onTap: androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-ocr") }
+          Button { text: android.paused == true ? "继续" : "暂停"; color: yellow; onTap: androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-pause") }
+          Button { text: "手动接管"; color: ghBlue; onTap: { if credentialReady { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "handoff", reason: "请在手机上完成手动步骤，完成后到控制 APK 点继续"}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
+          Button { text: "诊断"; color: ghMuted; onTap: androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-diagnostics") }
+        }
+        if androidOcrText != "" { Text { font: mono; text: androidOcrText; fontSize: 10; color: ghText; maxLines: 10; padding: 10; background: pixelPanel } }
+        if androidDetail != "" { Text { font: mono; text: androidDetail; fontSize: 9; color: ghMuted; maxLines: 8; padding: 10; background: pixelPanel } }
+        if android.backgroundDisplay == false { Text { font: pixelFont; text: android.backgroundReason ?? "后台虚拟屏需要额外特权授权"; style: small; color: ghMuted; maxLines: 2 } }
         if len(android.pending ?? []) > 0 {
           Column {
             fill: width

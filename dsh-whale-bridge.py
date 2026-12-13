@@ -34,7 +34,7 @@ EXPORT_BYTE_LIMIT = 1024 * 1024 * 1024
 DOWNLOAD = Path(os.environ.get("DSH_WHALE_DOWNLOAD", "/sdcard/Download")).expanduser()
 ANDROID_CONFIG = Path(os.environ.get("DSH_WHALE_NATIVE_CONFIG", str(CONFIG.parent / "controller.json"))).expanduser()
 ANDROID_ORIGIN = "http://127.0.0.1:38742"
-ANDROID_ACTIONS = ("tap", "swipe", "text", "back", "home")
+ANDROID_ACTIONS = ("tap", "swipe", "visual", "text", "type", "scroll", "key", "collect", "back", "home", "open", "intent", "notify", "clipboard", "shell", "handoff")
 
 
 class SetupNeeded(Exception):
@@ -1548,30 +1548,36 @@ def android_submit(data):
     if not isinstance(data, dict) or data.get("kind") not in ANDROID_ACTIONS:
         raise RuntimeError("未知 Android 操作")
     kind = data["kind"]
-    allowed = {"kind", "requestId", "expectedPackage"}
-    if kind in ("tap", "swipe"):
-        allowed |= {"x", "y"}
-        for key in ("x", "y"):
-            if isinstance(data.get(key), bool) or not isinstance(data.get(key), (int, float)) or not 0 <= data[key] <= 1:
-                raise RuntimeError("坐标必须在 0..1 之间")
-    if kind == "swipe":
-        allowed |= {"x2", "y2", "durationMs"}
-        for key in ("x2", "y2"):
-            if isinstance(data.get(key), bool) or not isinstance(data.get(key), (int, float)) or not 0 <= data[key] <= 1:
-                raise RuntimeError("坐标必须在 0..1 之间")
-        if isinstance(data.get("durationMs"), bool) or not isinstance(data.get("durationMs"), int) or not 100 <= data["durationMs"] <= 2000:
-            raise RuntimeError("滑动时长必须为 100..2000 ms")
-    if kind == "text":
-        allowed |= {"text", "replace"}
-        if not isinstance(data.get("text"), str) or len(data["text"]) > 8192 or not isinstance(data.get("replace", True), bool):
-            raise RuntimeError("文本参数无效")
+    fields = {
+        "tap": {"x", "y", "screen", "id", "targetText", "long"},
+        "swipe": {"x", "y", "x2", "y2", "durationMs"},
+        "visual": {"observation", "x", "y", "x2", "y2", "action", "durationMs"},
+        "text": {"text", "replace"}, "type": {"text", "replace", "submit", "screen", "id", "targetText"},
+        "scroll": {"screen", "id", "targetText", "direction"}, "collect": {"screen", "id", "maxPages", "until"},
+        "key": {"key", "screen"}, "back": set(), "home": set(),
+        "open": {"app", "url"}, "intent": {"kind", "hour", "minute", "days", "seconds", "message", "title", "begin", "end", "all_day", "location", "description", "number", "text", "app", "destination", "lat", "lng", "mode", "map", "page"},
+        "notify": {"title", "text"}, "clipboard": {"set", "get"}, "shell": {"command", "timeoutMs"}, "handoff": {"reason"},
+    }
+    allowed = {"kind", "requestId", "expectedPackage", "taskId"} | fields[kind]
     if set(data) - allowed:
-        raise RuntimeError("Android 操作包含未知参数")
+        raise RuntimeError("Android 操作包含未知参数：%s" % ",".join(sorted(set(data) - allowed)))
     payload = {key: value for key, value in data.items() if key in allowed}
+    if kind == "back":
+        kind, payload["kind"] = "key", "key"; payload["key"] = "back"
+    elif kind == "home":
+        kind, payload["kind"] = "key", "key"; payload["key"] = "home"
+    if kind in ("tap", "swipe") and "x" in payload:
+        for key in (("x", "y", "x2", "y2") if kind == "swipe" else ("x", "y")):
+            if isinstance(payload.get(key), bool) or not isinstance(payload.get(key), (int, float)) or not 0 <= payload[key] <= 1:
+                raise RuntimeError("坐标必须在 0..1 之间")
+    if kind == "swipe" and (isinstance(payload.get("durationMs"), bool) or not isinstance(payload.get("durationMs"), int) or not 100 <= payload["durationMs"] <= 2000):
+        raise RuntimeError("滑动时长必须为 100..2000 ms")
+    if kind in ("text", "type") and (not isinstance(payload.get("text"), str) or len(payload["text"]) > 8192):
+        raise RuntimeError("文本参数无效")
     payload["requestId"] = payload.get("requestId") or str(uuid.uuid4())
     if not isinstance(payload["requestId"], str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{8,100}", payload["requestId"]):
         raise RuntimeError("操作 ID 格式无效")
-    if not payload.get("expectedPackage"):
+    if kind in ("tap", "swipe", "visual", "text", "type", "scroll", "key", "collect") and not payload.get("expectedPackage"):
         status = android_native("GET", "/v1/status")
         payload["expectedPackage"] = (status.get("screen") or {}).get("package") or ""
     return android_native("POST", "/v1/actions", payload)
@@ -1599,31 +1605,276 @@ def android_stop():
         return {"ok": False, "error": "控制桥不可达；请在 APK 或前台通知中停止"}
 
 
+def android_pause():
+    return android_native("POST", "/v1/pause", {})
+
+
+def android_ocr():
+    android_local_host()
+    return android_native("GET", "/v1/ocr")
+
+
+def android_diagnostics():
+    return android_native("GET", "/v1/diagnostics")
+
+
+def phone_tool(name, description, properties=None, required=None):
+    return {"name": name, "description": description, "inputSchema": {"type": "object", "properties": properties or {}, "required": required or [], "additionalProperties": False}}
+
+
+def phone_schema(kind, description=""):
+    value = {"type": kind}
+    if description:
+        value["description"] = description
+    return value
+
+
+def phone_enum(*values):
+    return {"type": "string", "enum": list(values)}
+
+
 MCP_TOOLS = [
-    {"name": "screen", "description": "Read the Android accessibility tree. Password text is never returned.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
-    {"name": "status", "description": "Read bridge state or one Android action by requestId. No action is executed.", "inputSchema": {"type": "object", "properties": {"requestId": {"type": "string"}}, "additionalProperties": False}},
-    {"name": "tap", "description": "Request one normalized-coordinate Android tap. The user must approve it in the native APK; do not retry automatically.", "inputSchema": {"type": "object", "properties": {"x": {"type": "number", "minimum": 0, "maximum": 1}, "y": {"type": "number", "minimum": 0, "maximum": 1}}, "required": ["x", "y"], "additionalProperties": False}},
-    {"name": "swipe", "description": "Request one Android swipe with native user approval. Coordinates are normalized to the display.", "inputSchema": {"type": "object", "properties": {"x": {"type": "number", "minimum": 0, "maximum": 1}, "y": {"type": "number", "minimum": 0, "maximum": 1}, "x2": {"type": "number", "minimum": 0, "maximum": 1}, "y2": {"type": "number", "minimum": 0, "maximum": 1}, "durationMs": {"type": "integer", "minimum": 100, "maximum": 2000}}, "required": ["x", "y", "x2", "y2", "durationMs"], "additionalProperties": False}},
-    {"name": "text", "description": "Request Unicode text entry into the focused editable Android field. Native approval is required; never submit the form automatically.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 8192}, "replace": {"type": "boolean", "default": True}}, "required": ["text"], "additionalProperties": False}},
-    {"name": "key", "description": "Request one Android Back or Home navigation action, subject to native user approval.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string", "enum": ["back", "home"]}}, "required": ["key"], "additionalProperties": False}},
-    {"name": "stop", "description": "Emergency-stop the native Android control service. Already performed actions cannot be undone.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    phone_tool("apps", "列出本机能打开的应用，可按名称或包名筛选。", {"query": phone_schema("string")}),
+    phone_tool("open", "打开应用或网址/深链（拒绝 file/javascript/intent）；启动回话不代表业务完成。background 需要特权后台屏，不可用时会明确拒绝。", {"app": phone_schema("string"), "url": phone_schema("string"), "background": phone_schema("boolean")}),
+    phone_tool("intent", "交给系统应用处理 alarm/timer/calendar/dial/sms_draft/share/navigate/settings 事务，字段按类型提供。", {"kind": phone_enum("alarm", "timer", "calendar", "dial", "sms_draft", "share", "navigate", "settings"), "hour": phone_schema("integer"), "minute": phone_schema("integer"), "days": {"type": "array", "items": phone_schema("integer")}, "seconds": phone_schema("integer"), "message": phone_schema("string"), "title": phone_schema("string"), "begin": phone_schema("string"), "end": phone_schema("string"), "all_day": phone_schema("boolean"), "location": phone_schema("string"), "description": phone_schema("string"), "number": phone_schema("string"), "text": phone_schema("string"), "app": phone_schema("string"), "destination": phone_schema("string"), "lat": phone_schema("number"), "lng": phone_schema("number"), "mode": phone_enum("drive", "transit", "walk", "ride"), "map": phone_enum("amap", "baidu"), "page": phone_enum("home", "wifi", "bluetooth", "mobile_network", "airplane", "display", "sound", "battery", "location", "date", "language", "storage", "nfc", "app_notifications")}, ["kind"]),
+    phone_tool("calendar_list", "读取手机时区日历，最多 31 天、50 条，需要用户授予只读日历权限。", {"start_date": phone_schema("string"), "end_date": phone_schema("string")}, ["start_date", "end_date"]),
+    phone_tool("notify", "给用户发一条 Android 通知。", {"title": phone_schema("string"), "text": phone_schema("string")}, ["title", "text"]),
+    phone_tool("clipboard", "set 写入剪贴板；get:true 读取，读取时 Android 要求控制 APK 在前台。", {"set": phone_schema("string"), "get": phone_schema("boolean")}),
+    phone_tool("screen", "读取带一次性控件编号的当前屏幕。detail 附坐标，image 保存截图并返回 observation，ocr 使用本机 ML Kit；密码与证件样式文本脱敏。", {"detail": phone_schema("boolean"), "image": phone_schema("boolean"), "ocr": phone_schema("boolean"), "background": phone_schema("boolean")}),
+    phone_tool("collect", "原生单次批准后自动滚动并收集列表，最多 30 页。", {"screen": phone_schema("string"), "list": phone_schema("integer"), "max_pages": phone_schema("integer"), "until": phone_schema("string")}, ["screen", "list"]),
+    phone_tool("tap", "按 screen/id 或精确文字点击控件，long 可长按；也兼容归一化 x/y 坐标。", {"screen": phone_schema("string"), "id": phone_schema("integer"), "long": phone_schema("boolean"), "text": phone_schema("string"), "x": phone_schema("number"), "y": phone_schema("number")}),
+    phone_tool("type", "在指定或当前聚焦输入框替换文本；submit 可提交，秘密字段交还用户。", {"screen": phone_schema("string"), "id": phone_schema("integer"), "target_text": phone_schema("string"), "text": phone_schema("string"), "submit": phone_schema("boolean")}, ["text"]),
+    phone_tool("scroll", "滚动指定或主列表，方向 up/down/left/right。", {"screen": phone_schema("string"), "id": phone_schema("integer"), "text": phone_schema("string"), "direction": phone_enum("up", "down", "left", "right")}, ["direction"]),
+    phone_tool("key", "按 back/home/recents/notifications 系统键。", {"key": phone_enum("back", "home", "recents", "notifications"), "screen": phone_schema("string")}, ["key"]),
+    phone_tool("tap_xy", "按最近一次截图像素坐标执行 tap/long/swipe，每张 observation 只能使用一次，90 秒过期。", {"observation": phone_schema("string"), "x": phone_schema("integer"), "y": phone_schema("integer"), "action": phone_enum("tap", "long", "swipe"), "x2": phone_schema("integer"), "y2": phone_schema("integer"), "duration_ms": phone_schema("integer")}, ["observation", "x", "y"]),
+    phone_tool("run", "顺序执行最多 30 步 read/open/tap/type/scroll/key/wait/collect；支持字面选择器、expect、optional 和 timeout_ms，失败即停且不重放。", {"steps": {"type": "array", "items": phone_schema("object")}, "skill": phone_schema("string"), "params": phone_schema("object"), "screen": phone_enum("main", "background")}),
+    phone_tool("handoff", "把登录、验证码、支付或不确定步骤交给用户，等待原生界面继续或停止。", {"reason": phone_schema("string")}, ["reason"]),
+    phone_tool("android_shell", "在独立开启后执行一次非交互 Android sh 命令；身份为 App UID，不是 ADB/Shizuku/root，每条原生确认，最多 60 秒、64KiB 输出。", {"command": phone_schema("string"), "timeout_ms": phone_schema("integer")}, ["command"]),
+    phone_tool("diagnostics", "读取脱敏能力状态与最近 50 条不含屏幕内容/输入文本的操作记录。", {"refresh": phone_schema("boolean"), "section": phone_enum("summary", "actions", "capabilities")}),
+    phone_tool("status", "读取控制桥状态或指定 requestId 的执行结果。", {"requestId": phone_schema("string")}),
+    phone_tool("stop", "紧急停止控制服务；已完成动作不能撤销。"),
+    phone_tool("swipe", "兼容接口：按归一化坐标滑动。", {"x": phone_schema("number"), "y": phone_schema("number"), "x2": phone_schema("number"), "y2": phone_schema("number"), "durationMs": phone_schema("integer")}, ["x", "y", "x2", "y2", "durationMs"]),
+    phone_tool("text", "兼容接口：在当前聚焦输入框输入文本，不自动提交。", {"text": phone_schema("string"), "replace": phone_schema("boolean")}, ["text"]),
 ]
+
+
+def phone_elements(screen):
+    values = []
+    def visit(node, parent=None):
+        if not isinstance(node, dict):
+            return
+        item = dict(node); item.pop("children", None); item["parent"] = parent
+        values.append(item)
+        for child in node.get("children") or []:
+            visit(child, item)
+    visit(screen.get("tree") or {})
+    return values
+
+
+def phone_select(screen, selector, unique=True):
+    if not isinstance(selector, dict):
+        raise RuntimeError("选择器必须是对象")
+    if "id" in selector:
+        values = [item for item in phone_elements(screen) if item.get("id") == selector["id"] and selector.get("screen", screen.get("id")) == screen.get("id")]
+    else:
+        if not any(key in selector for key in ("text", "desc", "view_id", "role")):
+            raise RuntimeError("字面选择器至少需要 text/desc/view_id/role")
+        values = []
+        for item in phone_elements(screen):
+            if "text" in selector and item.get("text") != selector["text"]:
+                continue
+            if "desc" in selector and item.get("description") != selector["desc"]:
+                continue
+            if "view_id" in selector and item.get("viewId") != selector["view_id"]:
+                continue
+            if "role" in selector and item.get("role") != selector["role"]:
+                continue
+            if "in" in selector:
+                ancestors = phone_select(screen, selector["in"])
+                if len(ancestors) != 1:
+                    return []
+                ancestor, parent = ancestors[0], item.get("parent")
+                inside = False
+                while parent is not None:
+                    if parent.get("id") == ancestor.get("id"):
+                        inside = True; break
+                    parent = parent.get("parent")
+                if not inside:
+                    continue
+            values.append(item)
+    if "index" in selector:
+        index = selector["index"]
+        values = [values[index]] if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(values) else []
+    if unique and len(values) > 1:
+        raise RuntimeError("TARGET_AMBIGUOUS")
+    return values
+
+
+def phone_condition(screen, condition, before=None):
+    if not isinstance(condition, dict) or len(condition) != 1:
+        return False
+    kind, value = next(iter(condition.items()))
+    if kind == "exists": return bool(phone_select(screen, value, False))
+    if kind == "gone": return False if screen.get("truncated") and isinstance(value, dict) and "in" not in value else not phone_select(screen, value, False)
+    if kind == "app": return screen.get("package") == value
+    if kind == "changed": return value is True and before is not None and (screen.get("package"), screen.get("tree")) != (before.get("package"), before.get("tree"))
+    if kind == "text_equals":
+        selected = phone_select(screen, value.get("on") or {})
+        return len(selected) == 1 and not selected[0].get("password") and (selected[0].get("content") if "content" in selected[0] else selected[0].get("text")) == value.get("text")
+    if kind == "any": return bool(value) and any(phone_condition(screen, item, before) for item in value)
+    if kind == "all": return bool(value) and all(phone_condition(screen, item, before) for item in value)
+    return False
+
+
+def phone_screen(arguments=None):
+    arguments = arguments or {}
+    android_local_host()
+    if arguments.get("background"):
+        raise RuntimeError("后台屏需要 Shizuku、自连 ADB 或 root；当前公共 API 驱动未伪造该能力")
+    screen = android_native("GET", "/v1/screen")
+    elements = phone_elements(screen)
+    screen["elements"] = [{key: value for key, value in item.items() if key not in ("parent", "children") and (arguments.get("detail") or key != "bounds")} for item in elements]
+    if not arguments.get("detail"):
+        screen.pop("tree", None)
+    if arguments.get("image"):
+        capture = android_screenshot()
+        screen["capture"] = capture; screen["observation"] = screen.get("id")
+    if arguments.get("ocr"):
+        screen["ocr"] = android_native("GET", "/v1/ocr")
+    return screen
+
+
+def phone_wait_action(request_id, timeout=75):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = android_state(request_id)
+        if not state.get("ok"):
+            raise RuntimeError("控制桥断线，操作结果未知；不要自动重试")
+        action = state.get("action") or {}
+        if action.get("state") in ("succeeded", "failed", "cancelled", "denied", "expired", "unknown"):
+            if action.get("state") != "succeeded":
+                raise RuntimeError("%s: %s" % (action.get("state"), action.get("error") or "操作未完成"))
+            return action
+        time.sleep(.5 if deadline - time.monotonic() > timeout - 5 else 1)
+    raise RuntimeError("操作等待超时，结果可能未知；不要自动重试")
+
+
+def phone_execute(request, timeout=130):
+    submitted = android_submit(request)
+    action = phone_wait_action(submitted["requestId"], timeout)
+    result = action.get("result")
+    if isinstance(result, dict):
+        return {"requestId": submitted["requestId"], "state": action.get("state"), **result}
+    return action
+
+
+def phone_run(arguments):
+    if arguments.get("screen") == "background":
+        raise RuntimeError("当前计划只支持 main；后台屏需要特权授权")
+    if "skill" in arguments:
+        path = CONFIG.parent / "phone-skills.json"
+        try:
+            skills = json.loads(path.read_text())
+            plan = skills[arguments["skill"]]
+            parameters = arguments.get("params") or {}
+            def substitute(value):
+                if isinstance(value, str):
+                    for key, replacement in parameters.items():
+                        value = value.replace("{{" + key + "}}", str(replacement))
+                    return value
+                if isinstance(value, list): return [substitute(item) for item in value]
+                if isinstance(value, dict): return {key: substitute(item) for key, item in value.items()}
+                return value
+            steps = substitute(plan["steps"])
+        except (OSError, KeyError, TypeError, json.JSONDecodeError):
+            raise RuntimeError("手机技能不存在或格式无效") from None
+    else:
+        steps = arguments.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 30:
+        raise RuntimeError("run 需要 1..30 个步骤")
+    results, current = [], None
+    task_id = str(uuid.uuid4())
+    deadline = time.monotonic() + 540
+    for index, step in enumerate(steps):
+        if time.monotonic() >= deadline:
+            results.append({"index": index, "ok": False, "error": "PLAN_TIMEOUT"})
+            return {"ok": False, "steps": results, "screen": current}
+        if not isinstance(step, dict) or "do" not in step:
+            raise RuntimeError("步骤 %d 缺少 do" % index)
+        before = current
+        try:
+            kind = step["do"]
+            if kind == "read":
+                current = phone_screen({"detail": True}); result = {"screen": current}
+            elif kind == "wait":
+                current = phone_screen({"detail": True}); deadline = time.monotonic() + min(60, max(.001, step.get("timeout_ms", 8000) / 1000))
+                while not phone_condition(current, step.get("until"), before) and time.monotonic() < deadline:
+                    time.sleep(.4); current = phone_screen({"detail": True})
+                if not phone_condition(current, step.get("until"), before):
+                    raise RuntimeError("EXPECT_TIMEOUT")
+                result = {"screen": current}
+            else:
+                request = None
+                if kind == "open": request = {"kind": "open", "app": step.get("app"), "url": step.get("url")}
+                elif kind in ("tap", "type", "scroll", "collect"):
+                    request = {"kind": kind}
+                    if step.get("on") is not None:
+                        current = current or phone_screen({"detail": True})
+                        selected = phone_select(current, step["on"])
+                        if not selected: raise RuntimeError("TARGET_NOT_FOUND")
+                        request.update({"id": selected[0]["id"], "screen": current.get("id")})
+                    if kind == "tap": request["long"] = step.get("long", False)
+                    if kind == "type": request.update({"text": step["text"], "submit": step.get("submit", False)})
+                    if kind == "scroll": request["direction"] = step["dir"]
+                    if kind == "collect": request.update({"maxPages": step.get("max_pages", 10), "until": step.get("until", "")})
+                elif kind == "key": request = {"kind": "key", "key": step["key"]}
+                else: raise RuntimeError("未知计划动作：%s" % kind)
+                request = {key: value for key, value in request.items() if value is not None}
+                request["taskId"] = task_id
+                submitted = android_submit(request); action = phone_wait_action(submitted["requestId"], max(1, min(75, deadline - time.monotonic())))
+                result = action.get("result") or {}; current = result if result.get("tree") else phone_screen({"detail": True})
+            if step.get("expect"):
+                expect_deadline = min(deadline, time.monotonic() + min(60, max(.001, step.get("timeout_ms", 8000) / 1000)))
+                while not phone_condition(current, step["expect"], before) and time.monotonic() < expect_deadline:
+                    time.sleep(.4); current = phone_screen({"detail": True})
+                if not phone_condition(current, step["expect"], before):
+                    raise RuntimeError("EXPECT_FAILED")
+            results.append({"index": index, "do": kind, "ok": True})
+        except Exception as error:
+            if step.get("optional") and "TARGET_NOT_FOUND" in str(error):
+                results.append({"index": index, "do": step["do"], "skipped": True}); continue
+            results.append({"index": index, "do": step["do"], "ok": False, "error": short(str(error), 200)})
+            return {"ok": False, "steps": results, "screen": current}
+    return {"ok": True, "steps": results, "screen": current}
 
 
 def mcp_call(name, arguments):
     if not isinstance(arguments, dict):
         raise RuntimeError("工具参数必须是对象")
-    if name == "screen":
-        android_local_host()
-        return android_native("GET", "/v1/screen")
-    if name == "status":
-        return android_state(arguments.get("requestId", ""))
-    if name == "stop":
-        return android_stop()
-    if name in ("tap", "swipe", "text"):
-        return android_submit({"kind": name, **arguments})
-    if name == "key":
-        return android_submit({"kind": arguments.get("key")})
+    if name == "status": return android_state(arguments.get("requestId", ""))
+    if name == "stop": return android_stop()
+    if name == "screen": return phone_screen(arguments)
+    if name == "apps": return android_native("GET", "/v1/apps?" + urlencode({"query": arguments.get("query", "")}))
+    if name == "calendar_list": return android_native("GET", "/v1/calendar?" + urlencode({"start": arguments.get("start_date", ""), "end": arguments.get("end_date", "")}))
+    if name == "diagnostics":
+        value = android_native("GET", "/v1/diagnostics")
+        if arguments.get("section") == "actions": value = {"ok": True, "recent": value.get("recent"), "collectedAt": value.get("collectedAt")}
+        elif arguments.get("section") == "capabilities": value = {key: item for key, item in value.items() if key not in ("recent", "screen", "active")}
+        return value
+    if name == "run": return phone_run(arguments)
+    if name == "tap_xy": return phone_execute({"kind": "visual", **{("durationMs" if key == "duration_ms" else key): value for key, value in arguments.items()}})
+    if name == "android_shell": return phone_execute({"kind": "shell", "command": arguments.get("command"), "timeoutMs": arguments.get("timeout_ms", 30000)})
+    if name == "type": return phone_execute({"kind": "type", **{("targetText" if key == "target_text" else key): value for key, value in arguments.items()}})
+    if name == "scroll": return phone_execute({"kind": "scroll", **{("targetText" if key == "text" else key): value for key, value in arguments.items()}})
+    if name == "collect": return phone_execute({"kind": "collect", "screen": arguments.get("screen"), "id": arguments.get("list"), "maxPages": arguments.get("max_pages", 10), "until": arguments.get("until", "")}, 180)
+    if name == "tap":
+        data = {"kind": "tap", **{key: value for key, value in arguments.items() if key != "text"}}
+        if "text" in arguments: data["targetText"] = arguments["text"]
+        return phone_execute(data)
+    if name in ("open", "intent", "notify", "clipboard", "handoff", "key", "swipe", "text"):
+        if name == "open" and arguments.get("background"): raise RuntimeError("后台屏需要 Shizuku、自连 ADB 或 root")
+        clean = {key: value for key, value in arguments.items() if key != "background"}
+        return phone_execute({"kind": name, **clean}, 590 if name == "handoff" else 130)
     raise RuntimeError("未知手机工具")
 
 
@@ -1872,6 +2123,12 @@ def main():
             emit(android_screenshot())
         elif len(sys.argv) >= 2 and sys.argv[1] == "android-stop":
             emit(android_stop())
+        elif len(sys.argv) >= 2 and sys.argv[1] == "android-pause":
+            emit(android_pause())
+        elif len(sys.argv) >= 2 and sys.argv[1] == "android-ocr":
+            emit(android_ocr())
+        elif len(sys.argv) >= 2 and sys.argv[1] == "android-diagnostics":
+            emit(android_diagnostics())
         elif len(sys.argv) >= 2 and sys.argv[1] == "mcp-server":
             mcp_server()
         elif len(sys.argv) >= 2 and sys.argv[1] == "directories":
@@ -1889,7 +2146,7 @@ def main():
         ):
             emit(action(sys.argv[1], sys.argv[2:]))
         else:
-            emit({"ok": False, "error": "用法: snapshot | settings | settings-server | android-status | android-screenshot | android-stop | mcp-server | directories | export | events | follow | prompt | cancel | create | select-model | approval | answer | reject-question | save-provider | forget-token | save-subagents | select-preset | session-preset | subagent-prompt | subagent-stop"})
+            emit({"ok": False, "error": "用法: snapshot | settings | settings-server | android-status | android-screenshot | android-stop | android-pause | android-ocr | android-diagnostics | mcp-server | directories | export | events | follow | prompt | cancel | create | select-model | approval | answer | reject-question | save-provider | forget-token | save-subagents | select-preset | session-preset | subagent-prompt | subagent-stop"})
     except SetupNeeded as error:
         emit({"ok": False, "connected": False, "setup": True, "error": str(error), "sessions": [], "events": [], "mood": "idle"})
     except (HTTPError, URLError, TimeoutError, ConnectionError, OSError) as error:

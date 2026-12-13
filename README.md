@@ -10,7 +10,9 @@
 - 通过 DSH Web API 读取 `session/list`、`session/projections` 和 `session/page`，经 `/api/remote.mux` 的 `session/follow` 接收对话增量，并经 `$events` 流接收真实确认和提问。
 - 确认卡支持拒绝/允许本次；提问卡支持单选、多选、自填答案和拒绝回答。回执带当前连接的 `clientId`，不会只隐藏本地卡片。
 - Android 语音输入、分档触感、消息复制/分享，以及完成、错误和待确认系统通知；通知可在工作台关闭。遵循系统省电模式降低帧率。
-- 「手机」页通过原创原生 APK 提供 Android 11+ 无障碍读屏、按需截图、归一化坐标点按/滑动、Unicode 输入、返回和主页。APK 仅监听 `127.0.0.1:38742`，使用随机 256 位配对令牌；每次变更操作只能在带防截屏的原生界面允许一次，60 秒过期，模型无法通过 HTTP 自行批准。
+- 「手机」页通过原创原生 APK 提供 Android 11+ 编号控件树、本机中文 OCR、按需截图、按 ID/文字/坐标点按与长按、四向滚动、Unicode 输入与提交、返回/主页/最近任务/通知栏、列表收集和人工接管。系统工具包括应用列表与启动、URL、闹钟、计时器、日程、拨号、短信草稿、分享、导航、系统设置、通知、剪贴板、只读日历和诊断。
+- 连续 `run` 支持最多 30 步、字面选择器、条件等待、后置检查、可选目标和参数化技能文件；原生「本轮允许」仅对当前随机任务、同一应用和同类屏幕动作有效。独立 Android Shell 使用 App UID，每条命令仍逐次审批，不冒充 ADB/Shizuku/root。
+- APK 仅监听 `127.0.0.1:38742`，使用随机 256 位配对令牌；变更操作只能在带防截屏的原生界面批准，60 秒过期，模型无法通过 HTTP 自行批准。可选悬浮条提供暂停、继续和停止，「不碰」名单拒绝指定应用的屏幕动作。
 - 「应用」页搜索并启动真实 Android / Linux 软件，提供媒体、Wi-Fi、蓝牙、显示和声音控制。
 - 「桌面」页打开本机终端、系统监控、文件管理器、配置编辑器和自定义命令。DSH 的远程 Computer Use 只支持 macOS 主机，Linux 页面不会伪装有点击或截图权限。
 - 「设置」页通过官方 RPC 配置 OpenAI / Anthropic 兼容 Provider、协议、模型、上下文和输出上限；保存单个模型不会删除同 Provider 的其他模型或图像输入能力。API 令牌从密码输入框经证书指纹固定、每进程随机 Bearer 鉴权的本机 HTTPS 通道直达 DSH 凭据库，不进入 Owl 文件、暂存状态、命令行或日志。
@@ -36,6 +38,8 @@ python3 install.py
 
 ### 构建并配对手机控制 APK
 
+也可以直接从 [GitHub Releases](https://github.com/Mola-maker/dsh-whale-widget/releases) 下载已签名的控制 APK，无需本机构建 Android 工程。
+
 需要 JDK 17、Android SDK Platform 35。普通 x86_64 Linux 可直接构建；APK 本身与 CPU 架构无关：
 
 ```bash
@@ -49,9 +53,10 @@ APK 会复制到 `/sdcard/Download/dsh-whale-controller.apk`。用 Android 文�
 
 1. 在 APK 点「生成 / 轮换配对令牌」并复制。
 2. 在 face 的「手机」页粘贴到密码输入框，回车配对。Python 将令牌写入权限 `600` 的 `~/.config/dsh-whale/controller.json`，不进入 Owl、persist 或命令行。
-3. 回到手机页开启预览，或提交点按、滑动、文本和导航请求。到 APK 核对完整动作并点「允许一次」。Widget 与模型请求都不能绕过这个原生审批。
-4. 文本只写入当前聚焦的可编辑控件，不会自动寻找其他输入框、按回车或使用剪贴板。锁屏、`FLAG_SECURE`、系统设置、安装器和控制 APK 自身受到限制或明确拒绝。
-5. 「紧急停止手机控制」关闭原生服务并取消未执行操作；已完成的点击和文本无法撤销。紧急停止在 DSH 断线时也可用，重新控制前需在 APK 主动启动服务。
+3. 回到手机页开启预览、本机 OCR、暂停、诊断或人工接管，也可提交点按、滑动、文本和导航请求。到 APK 核对完整动作并点「允许一次」；连续计划可额外选「本轮允许」。Widget 与模型请求都不能绕过首次原生审批。
+4. 文本可写入指定或当前聚焦的可编辑控件；密码字段默认交还用户。文字已写入但提交不支持时会明确报告，不能重放整个输入。锁屏、`FLAG_SECURE`、系统设置、安装器、控制 APK 自身和「不碰」名单受到限制或明确拒绝。
+5. 需要悬浮条时在 APK 主动授权并开启；需要日历时单独授予只读权限。Shell 默认关闭，开启后也不是特权 Shell，命令限 2048 UTF-8 字节、100–60000 ms、64 KiB 输出。
+6. 「紧急停止手机控制」关闭原生服务并取消未执行操作；已完成的点击和文本无法撤销。紧急停止在 DSH 断线时也可用，重新控制前需在 APK 主动启动服务。
 
 远程 DSH 主机不能访问手机的回环地址，工具会明确拒绝；不要把 APK 改绑 `0.0.0.0` 或暴露到局域网。Android 10 及以下不支持本方案的截图，本 APK 最低要求 Android 11。
 
@@ -79,7 +84,9 @@ APK 会复制到 `/sdcard/Download/dsh-whale-controller.apk`。用 Android 文�
       name: /root/.config/omalauncher/widgets/dsh-whale-phone-policy.mjs
 ```
 
-重启 DSH Host 后提供 `mcp__phone__screen/status/tap/swipe/text/key/stop`。除状态与紧急停止外，工具先经过 DSH 单次审批，再由 APK 对设备变更逐步审批。请使用允许询问审批的 preset；`danger-full-access` 的 `approval: never` 会拒绝询问，并非自动放行。当前 Step 5 配置仅声明文本输入，因此 MCP 的 `screen` 返回脱敏节点树，不把截图强行塞进模型上下文。
+重启 DSH Host 后提供 `apps/open/intent/calendar_list/notify/clipboard/screen/collect/tap/type/scroll/key/tap_xy/run/handoff/android_shell/diagnostics/status/stop`，并保留 `swipe/text` 兼容接口。除状态与紧急停止外，工具先经过 DSH 单次审批，再由 APK 对设备变更逐步审批。请使用允许询问审批的 preset；`danger-full-access` 的 `approval: never` 会拒绝询问，并非自动放行。当前 Step 5 配置仅声明文本输入，因此 MCP 的 `screen` 返回脱敏节点树和截图路径，不把图片强行塞进纯文本模型上下文。
+
+参数化技能可放在 `~/.config/dsh-whale/phone-skills.json`，格式为 `{"技能名":{"steps":[...]}}`，文本参数使用 `{{参数名}}`，再通过 `run(skill, params)` 调用。技能不会绕过任何审批。OCR 使用 ML Kit 本机中文识别，识别结果可能发给当前模型；SDK 的隐私及使用统计以 Google ML Kit 条款为准。
 
 ## 连接 DSHarness
 
@@ -122,6 +129,7 @@ chmod 600 ~/.config/dsh-whale/config.json
 - 系统监控优先使用 `btop`，未安装时回退到 `top`。桌面按钮控制 Android 内的 Linux，不会误称为远程主机的点击权限。
 - DSH Computer Use 目前仅支持 macOS；Windows/Linux 远程桌面点击不可用时，仍可使用本机终端和 GUI。
 - 本机并发建议只是资源提示，DSH 在远程桌面运行时可在「子代理」手动设置更高上限。
+- Shizuku/Sui/root、自连 ADB、Android 14+ 不打扰后台屏和自动恢复无障碍属于额外特权后端，本 APK 不用公共 API 冒充这些能力；相关调用会返回明确原因。自动技能学习、独立快速操作模型、厂商灵动岛与完整上游自检报告不在本机公共 API 驱动内。核心屏幕与系统工具不依赖这些可选后端。
 
 ## 检查
 
@@ -137,7 +145,7 @@ owl-check 80-dsh-whale.owl
 - `80-dsh-whale.owl`：像素风 face 与交互。
 - `dsh-whale-bridge.py`：DSH 登录、会话读取、follow 流式草稿及 prompt/cancel/create 操作；目录选择、Markdown/ZIP 导出、Provider/子代理设置、子会话控制和证书固定的本机 HTTPS 凭据服务。
 - `install.py`：下载官方素材、校验字体并生成高清帧，可将已构建 APK 复制到 Android Download。
-- `android-controller/`：纯 Java 原生控制 APK、前台服务、无障碍执行器、回环 HTTP 和原生逐步审批界面；包含 Gradle Wrapper。
+- `android-controller/`：Java 原生控制 APK、前台服务与悬浮条、无障碍/OCR/系统 Intent/Shell、回环 HTTP 和原生逐步审批界面；包含 Gradle Wrapper，OCR 使用 ML Kit 依赖。
 - `dsh-whale-phone-policy.mjs`：只约束 `mcp__phone__*` 的 DSH 单次审批策略。
 
 ## 许可与素材

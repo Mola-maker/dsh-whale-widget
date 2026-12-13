@@ -14,6 +14,7 @@ import android.os.Looper;
 public class ControllerService extends Service {
     static ControllerService instance;
     private LocalServer server;
+    private ControlOverlay overlay;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -34,6 +35,8 @@ public class ControllerService extends Service {
         if (android.os.Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(1, notification);
         server = new LocalServer(this);
+        overlay = new ControlOverlay(this);
+        overlay.show();
         new Thread(server, "whale-loopback").start();
     }
 
@@ -43,12 +46,14 @@ public class ControllerService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (overlay != null) overlay.close();
         if (server != null) server.close();
         instance = null;
         super.onDestroy();
     }
 
     LocalServer getServer() { return server; }
+    void showOverlay() { if (overlay != null) overlay.show(); }
 
     static void stopLater() {
         Handler handler = new Handler(Looper.getMainLooper());

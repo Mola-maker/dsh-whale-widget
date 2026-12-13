@@ -11,6 +11,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -56,6 +57,43 @@ public class MainActivity extends Activity {
         Button accessibility = button("开启无障碍权限");
         accessibility.setOnClickListener(view -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         content.addView(accessibility);
+        Button overlay = button("开启悬浮控制条");
+        overlay.setOnClickListener(view -> {
+            if (!Settings.canDrawOverlays(this)) startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + getPackageName())));
+            else {
+                ControllerService service = ControllerService.instance;
+                if (service != null) service.showOverlay();
+            }
+        });
+        content.addView(overlay);
+        Button calendar = button("授权只读日历");
+        calendar.setOnClickListener(view -> requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR}, 2));
+        content.addView(calendar);
+        Button shell = button("切换 Android Shell（App UID）");
+        shell.setOnClickListener(view -> {
+            ControllerService service = ControllerService.instance;
+            if (service == null) { Toast.makeText(this, "请先启动控制服务", Toast.LENGTH_SHORT).show(); return; }
+            boolean enabled = !service.getServer().getShell().enabled();
+            service.getServer().getShell().setEnabled(enabled);
+            Toast.makeText(this, (enabled ? "已开启" : "已关闭") + "；不是 ADB、Shizuku 或 root，每条命令仍需原生确认", Toast.LENGTH_LONG).show();
+        });
+        content.addView(shell);
+        EditText blocked = new EditText(this);
+        blocked.setHint("不碰的应用包名，例如 com.example.bank"); blocked.setTextColor(TEXT); blocked.setHintTextColor(MUTED); blocked.setSingleLine(true);
+        content.addView(blocked);
+        Button block = button("加入不碰名单");
+        block.setOnClickListener(view -> {
+            String pkg = blocked.getText().toString().trim();
+            if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")) { Toast.makeText(this, "包名格式无效", Toast.LENGTH_SHORT).show(); return; }
+            android.content.SharedPreferences prefs = getSharedPreferences("pairing", MODE_PRIVATE);
+            String current = prefs.getString("blockedPackages", "");
+            if (!java.util.Arrays.asList(current.split("\\n")).contains(pkg)) prefs.edit().putString("blockedPackages", current.isEmpty() ? pkg : current + "\n" + pkg).apply();
+            blocked.setText(""); Toast.makeText(this, "已加入；该应用的屏幕动作会被拒绝", Toast.LENGTH_SHORT).show();
+        });
+        content.addView(block);
+        Button unblock = button("清空不碰名单");
+        unblock.setOnClickListener(view -> { getSharedPreferences("pairing", MODE_PRIVATE).edit().remove("blockedPackages").apply(); Toast.makeText(this, "不碰名单已清空", Toast.LENGTH_SHORT).show(); });
+        content.addView(unblock);
         Button pair = button("生成 / 轮换配对令牌");
         pair.setOnClickListener(view -> {
             ControllerService service = ControllerService.instance;
@@ -78,7 +116,7 @@ public class MainActivity extends Activity {
         stop.setTextColor(Color.rgb(255, 123, 114));
         stop.setOnClickListener(view -> stopService(new Intent(this, ControllerService.class)));
         content.addView(stop);
-        content.addView(text("// 待确认操作（60 秒过期）", 17, TEXT));
+        content.addView(text("// 待确认操作（操作 60 秒 / 接管 10 分钟过期）", 17, TEXT));
         requests = new LinearLayout(this);
         requests.setOrientation(LinearLayout.VERTICAL);
         content.addView(requests);
@@ -115,7 +153,7 @@ public class MainActivity extends Activity {
                         String detail = action.kind + " · " + action.data.toString();
                         requests.addView(text(detail, 14, TEXT));
                         LinearLayout row = new LinearLayout(MainActivity.this);
-                        Button allow = button("允许一次");
+                        Button allow = button(action.kind.equals("handoff") ? "我已完成，继续" : "允许一次");
                         allow.setFilterTouchesWhenObscured(true);
                         allow.setOnClickListener(view -> service.getServer().approve(action.id, true));
                         Button deny = button("拒绝");
@@ -123,6 +161,12 @@ public class MainActivity extends Activity {
                         row.addView(allow, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
                         row.addView(deny, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
                         requests.addView(row);
+                        if (!action.data.optString("taskId", "").isEmpty()) {
+                            Button task = button("本轮允许 · 同应用同类动作");
+                            task.setFilterTouchesWhenObscured(true);
+                            task.setOnClickListener(view -> service.getServer().approveForTask(action.id));
+                            requests.addView(task);
+                        }
                     }
                 } catch (Exception error) { status.setText("控制桥状态读取失败，请重启服务"); }
             }
@@ -130,6 +174,6 @@ public class MainActivity extends Activity {
         }
     };
 
-    @Override protected void onResume() { super.onResume(); handler.removeCallbacks(refresh); handler.post(refresh); }
-    @Override protected void onPause() { super.onPause(); handler.removeCallbacks(refresh); }
+    @Override protected void onResume() { super.onResume(); if (ControllerService.instance != null) ControllerService.instance.getServer().setVisible(true); handler.removeCallbacks(refresh); handler.post(refresh); }
+    @Override protected void onPause() { super.onPause(); if (ControllerService.instance != null) ControllerService.instance.getServer().setVisible(false); handler.removeCallbacks(refresh); }
 }
