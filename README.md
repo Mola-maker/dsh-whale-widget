@@ -10,11 +10,12 @@
 - 通过 DSH Web API 读取 `session/list`、`session/projections` 和 `session/page`，经 `/api/remote.mux` 的 `session/follow` 接收对话增量，并经 `$events` 流接收真实确认和提问。
 - 确认卡支持拒绝/允许本次；提问卡支持单选、多选、自填答案和拒绝回答。回执带当前连接的 `clientId`，不会只隐藏本地卡片。
 - Android 语音输入、分档触感、消息复制/分享，以及完成、错误和待确认系统通知；通知可在工作台关闭。遵循系统省电模式降低帧率。
+- 「手机」页通过原创原生 APK 提供 Android 11+ 无障碍读屏、按需截图、归一化坐标点按/滑动、Unicode 输入、返回和主页。APK 仅监听 `127.0.0.1:38742`，使用随机 256 位配对令牌；每次变更操作只能在带防截屏的原生界面允许一次，60 秒过期，模型无法通过 HTTP 自行批准。
 - 「应用」页搜索并启动真实 Android / Linux 软件，提供媒体、Wi-Fi、蓝牙、显示和声音控制。
 - 「桌面」页打开本机终端、系统监控、文件管理器、配置编辑器和自定义命令。DSH 的远程 Computer Use 只支持 macOS 主机，Linux 页面不会伪装有点击或截图权限。
 - 「设置」页通过官方 RPC 配置 OpenAI / Anthropic 兼容 Provider、协议、模型、上下文和输出上限；保存单个模型不会删除同 Provider 的其他模型或图像输入能力。API 令牌从密码输入框经证书指纹固定、每进程随机 Bearer 鉴权的本机 HTTPS 通道直达 DSH 凭据库，不进入 Owl 文件、暂存状态、命令行或日志。
 - 「子代理」页显示当前会话的真实子会话，支持 continuable 子代理追问、停止、并发/嵌套限制、默认模型限制和新会话 Preset。按 Android 内存、CPU 和省电模式给出本机并发建议，但不限制远程桌面主机使用更高并发。
-- Android 历史快照采用 2 秒轮询、单 flight 锁和 30 秒模型目录缓存；`session/follow` 只推送流式草稿，避免每个增量重发完整历史。WebSocket 使用 12 秒读取超时和 3 秒退避，避免假连接与紧密重连。凭据 HTTPS 服务只在设置页运行，TLS 握手和请求合计最多 2 个工作线程，超载连接直接关闭而不发送明文响应。
+- Android 历史快照采用 2 秒轮询、单 flight 锁和 30 秒模型目录缓存；`session/follow` 只推送流式草稿，避免每个增量重发完整历史。WebSocket 使用 12 秒读取超时和 3 秒退避，避免假连接与紧密重连。凭据/配对 HTTPS 服务只在设置或手机控制页运行，TLS 握手和请求合计最多 2 个工作线程，超载连接直接关闭而不发送明文响应。
 - 使用 DSH Go 鲸娘 `pack.json` 的统一 69×66 画布锚点和逐帧时长，支持随机待机、左右戳一戳、长按挠痒和完成彩蛋。
 - GitHub Dark 配色、ASCII 海浪与终端字符、Zpix 中文像素字体、直角面板和阶梯波形。
 - 21 组动画共 250 张 8 倍最近邻高清帧；安装时从固定上游提交生成，不直接再分发上游素材。
@@ -31,7 +32,54 @@ cd dsh-whale-widget
 python3 install.py
 ```
 
-安装器会把 face、桥接器、字体和高清帧放入 `~/.config/omalauncher/widgets`。
+安装器会把 face、桥接器、手机审批策略、字体和高清帧放入 `~/.config/omalauncher/widgets`。
+
+### 构建并配对手机控制 APK
+
+需要 JDK 17、Android SDK Platform 35。普通 x86_64 Linux 可直接构建；APK 本身与 CPU 架构无关：
+
+```bash
+cd android-controller
+./gradlew assembleDebug
+cd ..
+python3 install.py --apk android-controller/app/build/outputs/apk/debug/app-debug.apk
+```
+
+APK 会复制到 `/sdcard/Download/dsh-whale-controller.apk`。用 Android 文件管理器安装并打开「大肥鱼控制桥」，允许通知，开启「大肥鱼控制桥」无障碍服务，再点「启动控制服务」。Android 13+ 侧载应用若显示「受限设置」，需先在系统「应用信息 → 更多」允许受限设置。构建产物不提交到 Git。
+
+1. 在 APK 点「生成 / 轮换配对令牌」并复制。
+2. 在 face 的「手机」页粘贴到密码输入框，回车配对。Python 将令牌写入权限 `600` 的 `~/.config/dsh-whale/controller.json`，不进入 Owl、persist 或命令行。
+3. 回到手机页开启预览，或提交点按、滑动、文本和导航请求。到 APK 核对完整动作并点「允许一次」。Widget 与模型请求都不能绕过这个原生审批。
+4. 文本只写入当前聚焦的可编辑控件，不会自动寻找其他输入框、按回车或使用剪贴板。锁屏、`FLAG_SECURE`、系统设置、安装器和控制 APK 自身受到限制或明确拒绝。
+5. 「紧急停止手机控制」关闭原生服务并取消未执行操作；已完成的点击和文本无法撤销。紧急停止在 DSH 断线时也可用，重新控制前需在 APK 主动启动服务。
+
+远程 DSH 主机不能访问手机的回环地址，工具会明确拒绝；不要把 APK 改绑 `0.0.0.0` 或暴露到局域网。Android 10 及以下不支持本方案的截图，本 APK 最低要求 Android 11。
+
+### 将手机工具接入 DSH MCP
+
+在所用 profile 的 `cordis.patch.yml` 顶层数组追加以下配置；路径按实际安装位置调整。它使用 DSH 0.2.2-rc.5 自带的 `@deepseek-ai/dsh-mcp-client`，无需另装依赖：
+
+```yaml
+- insert:
+    - id: dsh-whale-phone-mcp
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        serverName: phone
+        transport: stdio
+        command: python3
+        args: [/root/.config/omalauncher/widgets/dsh-whale-bridge.py, mcp-server]
+        env:
+          DSH_WHALE_NATIVE_CONFIG: /root/.config/dsh-whale/controller.json
+        startupTimeoutMs: 15000
+        toolCallTimeoutMs: 600000
+        closeTimeoutMs: 5000
+        failOnStartupError: false
+        reconnect: {enabled: true, initialDelayMs: 500, maxDelayMs: 30000, maxAttempts: 10}
+    - id: dsh-whale-phone-policy
+      name: /root/.config/omalauncher/widgets/dsh-whale-phone-policy.mjs
+```
+
+重启 DSH Host 后提供 `mcp__phone__screen/status/tap/swipe/text/key/stop`。除状态与紧急停止外，工具先经过 DSH 单次审批，再由 APK 对设备变更逐步审批。请使用允许询问审批的 preset；`danger-full-access` 的 `approval: never` 会拒绝询问，并非自动放行。当前 Step 5 配置仅声明文本输入，因此 MCP 的 `screen` 返回脱敏节点树，不把截图强行塞进模型上下文。
 
 ## 连接 DSHarness
 
@@ -59,7 +107,7 @@ chmod 600 ~/.config/dsh-whale/config.json
 
 ## 使用
 
-- 顶部切换「对话 / 工作台 / 应用 / 桌面 / 子代理 / 设置」；「会话」用于选择和新建。新建按钮会浏览 DSH 主机的目录，可在面包屑、当前项目或子目录中选择 `cwd`；对话页可下拉刷新。点会话标题下的模型名称，可切换当前会话使用的提供商与模型。
+- 顶部切换「手机 / 对话 / 工作台 / 应用 / 桌面 / 子代理 / 设置」；「会话」用于选择和新建。新建按钮会浏览 DSH 主机的目录，可在面包屑、当前项目或子目录中选择 `cwd`；对话页可下拉刷新。点会话标题下的模型名称，可切换当前会话使用的提供商与模型。
 - 会话标题栏的「导出」支持 Markdown 与 ZIP，使用最长 5 分钟的 Owl 长任务和原子临时文件；单个导出限制为 1 GiB，失败不会留下看似成功的截断文件。完成后文件位于 `/sdcard/Download` 并打开 Android 分享面板。
 - 「设置 → API 配置」先填写 Provider、接口地址、协议和模型并保存，再粘贴令牌并按键盘回车直接加密保存。点已有 Provider 的 `edit` 可回填；协议文字可点击循环切换。
 - 「子代理」显示当前会话的子会话。只有 `continuable` 类型能追加消息；并发和嵌套设置对新任务生效，模型限制作用于新建顶层会话。DSH 冷恢复会受运行树状态、持久化和并发容量影响，暂时不可用时页面会显示原因。
@@ -88,7 +136,9 @@ owl-check 80-dsh-whale.owl
 
 - `80-dsh-whale.owl`：像素风 face 与交互。
 - `dsh-whale-bridge.py`：DSH 登录、会话读取、follow 流式草稿及 prompt/cancel/create 操作；目录选择、Markdown/ZIP 导出、Provider/子代理设置、子会话控制和证书固定的本机 HTTPS 凭据服务。
-- `install.py`：下载官方素材、校验字体并生成高清帧。
+- `install.py`：下载官方素材、校验字体并生成高清帧，可将已构建 APK 复制到 Android Download。
+- `android-controller/`：纯 Java 原生控制 APK、前台服务、无障碍执行器、回环 HTTP 和原生逐步审批界面；包含 Gradle Wrapper。
+- `dsh-whale-phone-policy.mjs`：只约束 `mcp__phone__*` 的 DSH 单次审批策略。
 
 ## 许可与素材
 

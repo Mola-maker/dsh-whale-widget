@@ -25,6 +25,7 @@ def download(url, destination):
 def main():
     parser = argparse.ArgumentParser(description="Install the DSH whale Omalauncher face")
     parser.add_argument("--dest", type=Path, default=Path.home() / ".config/omalauncher/widgets")
+    parser.add_argument("--apk", type=Path, help="Copy a built controller APK to Android Download")
     args = parser.parse_args()
     try:
         from PIL import Image
@@ -61,9 +62,19 @@ def main():
             frame.save(frames / f"{name}-{index}.png", optimize=True)
         total += count
 
-    for name in ("80-dsh-whale.owl", "dsh-whale-bridge.py"):
+    for name in ("80-dsh-whale.owl", "dsh-whale-bridge.py", "dsh-whale-phone-policy.mjs"):
         shutil.copy2(source / name, destination / name)
     print(f"Installed the face, bridge, font and {total} high-resolution frames in {destination}")
+    built_apk = source / "android-controller/app/build/outputs/apk/debug/app-debug.apk"
+    apk = args.apk.expanduser().resolve() if args.apk else built_apk
+    if args.apk and not apk.is_file():
+        raise SystemExit(f"APK not found: {apk}")
+    if apk.is_file():
+        download = Path("/sdcard/Download")
+        download.mkdir(parents=True, exist_ok=True)
+        target = download / "dsh-whale-controller.apk"
+        shutil.copy2(apk, target)
+        print(f"Controller APK copied to {target}")
 
 
 if __name__ == "__main__":

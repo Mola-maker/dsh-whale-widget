@@ -52,6 +52,15 @@ face "dsh-whale" {
   state exportFormat = ""
   state exportSession = ""
   state toast = ""
+  state androidPreview = false
+  state androidText = ""
+  state androidReplace = true
+  state androidX = "0.5"
+  state androidY = "0.5"
+  state androidJobId = "" persist
+  state androidActionReply = null
+  state androidPairReply = null
+  state androidStopReply = null
 
   source now = clock every 1s
   source modes = android.modes
@@ -64,7 +73,9 @@ face "dsh-whale" {
   source config = cmd(view == "settings" || view == "agents" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings" : "printf '{}'") every 5s json timeout 15s
   source directories = cmd(chooseDirectory ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py directories ${sh(directoryPath)}" : "printf '{}'") every 60s json timeout 12s
   source exportResult = cmd(exportFormat == "" || exportSession == "" ? "printf '{}'" : "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py export ${sh(exportSession)} ${sh(exportFormat)}") every 60s json timeout 5m status
-  source credentialPort = stream(view == "settings" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server" : "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server idle") json
+  source credentialPort = stream(view == "settings" || view == "control" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server" : "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server idle") json
+  source androidState = cmd(view == "control" || androidJobId != "" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-status ${sh(androidJobId)}" : "printf '{}'") every 3s json timeout 5s status
+  source androidFrame = cmd(view == "control" && androidPreview ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-screenshot" : "printf '{}'") every 5s json timeout 7s status
   source drawer = android.drawer
   source battery = android.battery
   source device = android.device
@@ -79,6 +90,10 @@ face "dsh-whale" {
   let ghCyan = #39C5CF
   let connected = snap.connected == true
   let credentialReady = credentialPort.ready == true
+  let android = androidState.out ?? {}
+  let androidAction = android.action ?? {}
+  let androidBusy = androidJobId != "" && (androidAction.state == "awaiting_approval" || androidAction.state == "approved" || androidAction.state == "running")
+  let androidFramePath = androidFrame.out.path ?? ""
   let appHits = trim(appQuery) == "" ? (drawer.apps ?? []).filter(a => a.kind == "android" || a.kind == "linux") : rank((drawer.apps ?? []).filter(a => a.kind == "android" || a.kind == "linux"), trim(appQuery))
   let actionResult = reply == null ? null : parseJson(reply)
   let events = snap.events ?? []
@@ -189,6 +204,39 @@ face "dsh-whale" {
       } else {
         toast = value.out.error ?? value.err ?? value.error ?? "令牌保存失败"
       }
+    }
+  }
+
+  on androidActionReply {
+    if value != null {
+      if value.ok && value.out.ok {
+        androidJobId = value.out.value.requestId
+        toast = "请求已发送：请到原生 APK 允许一次；不要重复提交"
+        haptic("medium")
+      } else {
+        toast = value.out.error ?? value.err ?? "手机操作提交失败"
+      }
+    }
+  }
+
+  on androidPairReply {
+    if value != null {
+      if value.ok && value.out.ok {
+        androidJobId = ""
+        toast = "配对成功；请继续开启无障碍并启动 APK 服务"
+        refresh()
+      } else {
+        toast = value.out.error ?? value.err ?? "配对失败"
+      }
+    }
+  }
+
+  on androidStopReply {
+    if value != null {
+      let result = parseJson(value)
+      androidJobId = ""
+      toast = result.ok ? "控制桥已停止；已完成的操作无法撤销" : result.error
+      refresh()
     }
   }
 
@@ -615,6 +663,137 @@ face "dsh-whale" {
       Text { font: mono; text: kicker; fontSize: 10; color: ghGreen; letterSpacing: 1.2 }
       Text { font: pixelFont; text: title; style: title; color: ghText }
       if detail != "" { Text { font: pixelFont; text: detail; style: small; color: ghMuted; maxLines: 3 } }
+    }
+  }
+
+  component PhoneControl() {
+    Column {
+      weight: 1
+      fill: width
+      gap: 9
+      scroll: true
+      SectionTitle { kicker: "~/phone $ accessibility --local"; title: "手机接管"; detail: "Android 11+ 原生无障碍控制，不依赖 ADB。每次操作必须在原生 APK 单独允许，模型不能自行批准。" }
+      Row {
+        fill: width
+        padding: [9, 10]
+        background: pixelPanel
+        border: 1
+        borderColor: android.canControl == true ? ghGreen : pixelBorder
+        Column {
+          weight: 1
+          gap: 4
+          Text { font: mono; text: android.paired == true ? "[pair:ok]" : "[pair:--]"; fontSize: 10; color: android.paired == true ? ghGreen : ghMuted }
+          Text { font: pixelFont; text: android.canControl == true ? "无障碍与回环服务可用" : (android.error ?? "需要安装 APK、配对并开启无障碍"); style: small; color: android.canControl == true ? ghText : ghMuted; maxLines: 3 }
+          Text { font: mono; text: "${android.screen.foreground.package ?? "foreground:--"} · ${android.sdk ?? "API --"}"; fontSize: 9; color: ghCyan; maxLines: 1 }
+        }
+        Button { text: "打开 APK"; color: ghBlue; onTap: androidApp("mola.whale.controller") }
+      }
+      if !credentialReady {
+        Text { font: pixelFont; text: credentialPort.error ?? "正在启动配对安全通道…"; style: small; color: ghMuted }
+      } else if android.paired != true {
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "01 // PAIR"; fontSize: 10; color: ghBlue }
+          Text { font: pixelFont; text: "在 APK 启动服务并生成令牌，然后粘贴到这里。令牌只进入本机 HTTPS 中继。"; style: small; color: ghMuted; maxLines: 3 }
+          Input {
+            font: mono
+            password: true
+            clear: true
+            placeholder: "64 位配对令牌，回车配对"
+            onSubmit: androidPairReply = post("https://127.0.0.1:38741/android-pair", {token: trim(value)}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin)
+          }
+        }
+      }
+      if android.paired == true {
+        Row {
+          fill: width
+          gap: 7
+          Button { text: androidPreview ? "关闭预览" : "开启预览"; color: ghBlue; onTap: androidPreview = !androidPreview }
+          Button { text: "刷新状态"; color: ghMuted; onTap: refresh() }
+        }
+        if androidPreview && !keyboardOpen {
+          Column {
+            fill: width
+            gap: 5
+            padding: 7
+            background: pixelPanelAlt
+            border: 1
+            borderColor: pixelBorder
+            if androidFramePath != "" {
+              Image { src: androidFramePath; fill: width; height: shortScreen ? 190 : 300; fit: contain; label: "手机最近截图" }
+              Text { font: mono; text: "按需截图 · 非实时视频 · 坐标需按屏幕比例填写"; fontSize: 9; color: ghMuted }
+            } else {
+              Text { font: pixelFont; text: androidFrame.out.error ?? "正在获取截图；安全窗口和锁屏可能禁止捕获"; style: small; color: ghMuted; padding: 12 }
+            }
+          }
+        }
+        if len(android.pending ?? []) > 0 {
+          Column {
+            fill: width
+            gap: 5
+            padding: 10
+            background: alpha(yellow, 0.08)
+            border: 1
+            borderColor: yellow
+            Text { font: mono; text: "// ${len(android.pending)} 个请求等待原生确认"; fontSize: 10; color: yellow }
+            Text { font: pixelFont; text: "点「打开 APK」核对目标、坐标或完整文本，再选择允许一次或拒绝。请求 60 秒过期。"; style: small; color: ghText; maxLines: 3 }
+          }
+        }
+        if androidJobId != "" {
+          Row {
+            fill: width
+            padding: [8, 10]
+            background: pixelPanel
+            Text { font: mono; text: "LAST // ${androidAction.state ?? "查询中"}"; fontSize: 10; color: androidAction.state == "succeeded" ? ghGreen : androidAction.state == "failed" || androidAction.state == "unknown" ? red : yellow; weight: 1 }
+            if !androidBusy { Text { font: mono; text: "[clear]"; fontSize: 10; color: ghMuted; onTap: androidJobId = "" } }
+          }
+          if androidAction.error != null { Text { font: pixelFont; text: androidAction.error; style: small; color: red; maxLines: 3 } }
+        }
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "02 // GESTURE"; fontSize: 10; color: ghGreen }
+          Row {
+            fill: width
+            gap: 6
+            Input { font: mono; text: androidX; placeholder: "X 0..1"; weight: 1; onChange: androidX = trim(value) }
+            Input { font: mono; text: androidY; placeholder: "Y 0..1"; weight: 1; onChange: androidY = trim(value) }
+          }
+          Button { text: "请求点按（原生确认）"; color: ghBlue; onTap: { if credentialReady && !androidBusy { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "tap", x: num(androidX), y: num(androidY)}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
+          Row {
+            fill: width
+            gap: 6
+            Button { text: "上滑"; color: ghMuted; onTap: { if credentialReady && !androidBusy { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "swipe", x: 0.5, y: 0.75, x2: 0.5, y2: 0.25, durationMs: 400}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
+            Button { text: "返回"; color: ghMuted; onTap: { if credentialReady && !androidBusy { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "back"}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
+            Button { text: "主页"; color: ghMuted; onTap: { if credentialReady && !androidBusy { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "home"}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
+          }
+        }
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "03 // TEXT"; fontSize: 10; color: ghGreen }
+          Text { font: pixelFont; text: "先在目标应用聚焦输入框。不会自动按回车，也不会使用或覆盖剪贴板。"; style: small; color: ghMuted }
+          Input { font: pixelFont; text: androidText; placeholder: "要输入的完整文本…"; onChange: androidText = value }
+          Row {
+            fill: width
+            Text { font: pixelFont; text: androidReplace ? "替换现有文本" : "追加到现有文本"; style: small; color: ghMuted; weight: 1; onTap: androidReplace = !androidReplace }
+            Text { font: mono; text: androidReplace ? "[replace]" : "[append]"; fontSize: 10; color: ghCyan; onTap: androidReplace = !androidReplace }
+          }
+          Button { text: "请求输入（原生确认）"; color: ghBlue; onTap: { if credentialReady && !androidBusy && androidText != "" { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "text", text: androidText, replace: androidReplace}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
+        }
+      }
+    }
+    Button {
+      text: "紧急停止手机控制"
+      color: red
+      onTap: { haptic("strong"); androidStopReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-stop") }
     }
   }
 
@@ -1052,17 +1231,29 @@ face "dsh-whale" {
       Text { font: pixelFont; text: "连接"; style: small; color: ghMuted; padding: [8, 0, 8, 3]; onTap: showSetup = !showSetup }
     }
 
-    if connected {
-      Row {
-        fill: width
-        gap: 4
-        scroll: true
+    Row {
+      fill: width
+      gap: 4
+      scroll: true
+      Text { font: pixelFont; text: view == "control" ? "[手机]" : " 手机 "; style: small; color: view == "control" ? ghGreen : ghMuted; padding: [5, 3]; onTap: { view = "control"; showSessions = false; haptic("light") } }
+      if connected {
         Text { font: pixelFont; text: view == "chat" ? "[对话]" : " 对话 "; style: small; color: view == "chat" ? ghBlue : ghMuted; padding: [5, 3]; onTap: { view = "chat"; haptic("light") } }
         Text { font: pixelFont; text: view == "work" ? "[工作台]" : " 工作台 "; style: small; color: view == "work" ? ghBlue : ghMuted; padding: [5, 3]; onTap: { view = "work"; haptic("light") } }
         Text { font: pixelFont; text: view == "android" ? "[应用]" : " 应用 "; style: small; color: view == "android" ? ghGreen : ghMuted; padding: [5, 3]; onTap: { view = "android"; haptic("light") } }
         Text { font: pixelFont; text: view == "desktop" ? "[桌面]" : " 桌面 "; style: small; color: view == "desktop" ? ghGreen : ghMuted; padding: [5, 3]; onTap: { view = "desktop"; haptic("light") } }
         Text { font: pixelFont; text: view == "agents" ? "[子代理]" : " 子代理 "; style: small; color: view == "agents" ? ghGreen : ghMuted; padding: [5, 3]; onTap: { view = "agents"; haptic("light") } }
         Text { font: pixelFont; text: view == "settings" ? "[设置]" : " 设置 "; style: small; color: view == "settings" ? ghGreen : ghMuted; padding: [5, 3]; onTap: { view = "settings"; haptic("light") } }
+      }
+    }
+
+    if view != "control" && androidBusy {
+      Row {
+        fill: width
+        align: center
+        padding: [5, 10]
+        background: alpha(yellow, 0.08)
+        Text { font: pixelFont; text: "手机操作 ${androidAction.state} · 来自设备级任务"; style: small; color: yellow; weight: 1; onTap: view = "control" }
+        Text { font: pixelFont; text: "停止手机"; style: small; color: red; padding: 5; onTap: { haptic("strong"); androidStopReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-stop") } }
       }
     }
 
@@ -1093,7 +1284,9 @@ face "dsh-whale" {
       }
     }
 
-    if !connected {
+    if view == "control" {
+      PhoneControl { }
+    } else if !connected {
       Box {
         weight: 1
         fill: width

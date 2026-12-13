@@ -32,6 +32,9 @@ CREDENTIAL_BODY_LIMIT = 16 * 1024
 CREDENTIAL_WORKERS = 2
 EXPORT_BYTE_LIMIT = 1024 * 1024 * 1024
 DOWNLOAD = Path(os.environ.get("DSH_WHALE_DOWNLOAD", "/sdcard/Download")).expanduser()
+ANDROID_CONFIG = Path(os.environ.get("DSH_WHALE_NATIVE_CONFIG", str(CONFIG.parent / "controller.json"))).expanduser()
+ANDROID_ORIGIN = "http://127.0.0.1:38742"
+ANDROID_ACTIONS = ("tap", "swipe", "text", "back", "home")
 
 
 class SetupNeeded(Exception):
@@ -1461,6 +1464,201 @@ def save_credential(ref, value, force_login=False):
         raise
 
 
+def android_credentials():
+    try:
+        data = json.loads(ANDROID_CONFIG.read_text())
+        token = data["token"]
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
+            raise ValueError
+        return token
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def android_native(method, path, data=None, token=None, raw=False):
+    token = token or android_credentials()
+    if not token:
+        raise RuntimeError("尚未配对原生控制桥")
+    body = None if data is None else json.dumps(data, separators=(",", ":")).encode()
+    request = Request(ANDROID_ORIGIN + path, data=body, method=method, headers={
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+    })
+    try:
+        response = OPENER.open(request, timeout=6)
+    except HTTPError as error:
+        if error.code == 401:
+            raise RuntimeError("配对已失效，请在 APK 轮换令牌后重新配对") from None
+        try:
+            detail = json.loads(error.read(4096)).get("error")
+        except Exception:
+            detail = None
+        raise RuntimeError("原生控制桥拒绝请求：%s" % (detail or error.code)) from None
+    with response:
+        payload = response.read(2 * 1024 * 1024 + 1)
+    if len(payload) > 2 * 1024 * 1024:
+        raise RuntimeError("原生控制桥响应过大")
+    return payload if raw else json.loads(payload)
+
+
+def android_local_host():
+    try:
+        base, unused_token = load_config()
+    except SetupNeeded:
+        return True
+    if urlsplit(base).hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise RuntimeError("远程 DSH 不支持访问这台手机；请在手机本机 DSH 会话使用")
+
+
+def android_pair(token):
+    if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
+        raise RuntimeError("配对令牌格式无效")
+    status = android_native("GET", "/v1/status", token=token)
+    write_private_json(ANDROID_CONFIG, {"version": 1, "token": token})
+    for old in (CONFIG.parent / "screens").glob("screen-*.jpg"):
+        old.unlink(missing_ok=True)
+    return {"paired": True, "status": status}
+
+
+def android_state(action_id=""):
+    if not android_credentials():
+        return {"ok": True, "paired": False, "canControl": False, "canCapture": False, "pending": []}
+    try:
+        status = android_native("GET", "/v1/status")
+        pending = android_native("GET", "/v1/actions").get("pending", [])
+        result = {"ok": True, "paired": True, "pending": pending, **status}
+        if action_id:
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]{8,100}", action_id):
+                raise RuntimeError("操作 ID 格式无效")
+            try:
+                result["action"] = android_native("GET", "/v1/actions/" + action_id)
+            except RuntimeError as error:
+                if "UNKNOWN_ACTION" not in str(error):
+                    raise
+                result["action"] = {"requestId": action_id, "state": "unknown", "error": "APK 重启后不能确认操作是否执行，请勿自动重试"}
+        return result
+    except (HTTPError, URLError, TimeoutError, ConnectionError, OSError):
+        return {"ok": False, "paired": True, "canControl": False, "canCapture": False, "pending": [], "error": "控制桥离线；请打开 APK 启动服务并开启无障碍"}
+    except RuntimeError as error:
+        return {"ok": False, "paired": True, "canControl": False, "canCapture": False, "pending": [], "error": str(error)}
+
+
+def android_submit(data):
+    android_local_host()
+    if not isinstance(data, dict) or data.get("kind") not in ANDROID_ACTIONS:
+        raise RuntimeError("未知 Android 操作")
+    kind = data["kind"]
+    allowed = {"kind", "requestId", "expectedPackage"}
+    if kind in ("tap", "swipe"):
+        allowed |= {"x", "y"}
+        for key in ("x", "y"):
+            if isinstance(data.get(key), bool) or not isinstance(data.get(key), (int, float)) or not 0 <= data[key] <= 1:
+                raise RuntimeError("坐标必须在 0..1 之间")
+    if kind == "swipe":
+        allowed |= {"x2", "y2", "durationMs"}
+        for key in ("x2", "y2"):
+            if isinstance(data.get(key), bool) or not isinstance(data.get(key), (int, float)) or not 0 <= data[key] <= 1:
+                raise RuntimeError("坐标必须在 0..1 之间")
+        if isinstance(data.get("durationMs"), bool) or not isinstance(data.get("durationMs"), int) or not 100 <= data["durationMs"] <= 2000:
+            raise RuntimeError("滑动时长必须为 100..2000 ms")
+    if kind == "text":
+        allowed |= {"text", "replace"}
+        if not isinstance(data.get("text"), str) or len(data["text"]) > 8192 or not isinstance(data.get("replace", True), bool):
+            raise RuntimeError("文本参数无效")
+    if set(data) - allowed:
+        raise RuntimeError("Android 操作包含未知参数")
+    payload = {key: value for key, value in data.items() if key in allowed}
+    payload["requestId"] = payload.get("requestId") or str(uuid.uuid4())
+    if not isinstance(payload["requestId"], str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{8,100}", payload["requestId"]):
+        raise RuntimeError("操作 ID 格式无效")
+    if not payload.get("expectedPackage"):
+        status = android_native("GET", "/v1/status")
+        payload["expectedPackage"] = (status.get("screen") or {}).get("package") or ""
+    return android_native("POST", "/v1/actions", payload)
+
+
+def android_screenshot():
+    android_local_host()
+    image = android_native("GET", "/v1/screenshot", raw=True)
+    directory = CONFIG.parent / "screens"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target = directory / ("screen-%s.jpg" % uuid.uuid4().hex)
+    descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(descriptor, "wb") as output:
+        output.write(image)
+    screens = sorted(directory.glob("screen-*.jpg"), key=lambda path: path.stat().st_mtime, reverse=True)
+    for old in screens[2:]:
+        old.unlink(missing_ok=True)
+    return {"ok": True, "path": str(target), "bytes": len(image), "capturedAt": int(time.time() * 1000)}
+
+
+def android_stop():
+    try:
+        return android_native("POST", "/v1/emergency-stop", {})
+    except (URLError, ConnectionError, TimeoutError, OSError):
+        return {"ok": False, "error": "控制桥不可达；请在 APK 或前台通知中停止"}
+
+
+MCP_TOOLS = [
+    {"name": "screen", "description": "Read the Android accessibility tree. Password text is never returned.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "status", "description": "Read bridge state or one Android action by requestId. No action is executed.", "inputSchema": {"type": "object", "properties": {"requestId": {"type": "string"}}, "additionalProperties": False}},
+    {"name": "tap", "description": "Request one normalized-coordinate Android tap. The user must approve it in the native APK; do not retry automatically.", "inputSchema": {"type": "object", "properties": {"x": {"type": "number", "minimum": 0, "maximum": 1}, "y": {"type": "number", "minimum": 0, "maximum": 1}}, "required": ["x", "y"], "additionalProperties": False}},
+    {"name": "swipe", "description": "Request one Android swipe with native user approval. Coordinates are normalized to the display.", "inputSchema": {"type": "object", "properties": {"x": {"type": "number", "minimum": 0, "maximum": 1}, "y": {"type": "number", "minimum": 0, "maximum": 1}, "x2": {"type": "number", "minimum": 0, "maximum": 1}, "y2": {"type": "number", "minimum": 0, "maximum": 1}, "durationMs": {"type": "integer", "minimum": 100, "maximum": 2000}}, "required": ["x", "y", "x2", "y2", "durationMs"], "additionalProperties": False}},
+    {"name": "text", "description": "Request Unicode text entry into the focused editable Android field. Native approval is required; never submit the form automatically.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 8192}, "replace": {"type": "boolean", "default": True}}, "required": ["text"], "additionalProperties": False}},
+    {"name": "key", "description": "Request one Android Back or Home navigation action, subject to native user approval.", "inputSchema": {"type": "object", "properties": {"key": {"type": "string", "enum": ["back", "home"]}}, "required": ["key"], "additionalProperties": False}},
+    {"name": "stop", "description": "Emergency-stop the native Android control service. Already performed actions cannot be undone.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+]
+
+
+def mcp_call(name, arguments):
+    if not isinstance(arguments, dict):
+        raise RuntimeError("工具参数必须是对象")
+    if name == "screen":
+        android_local_host()
+        return android_native("GET", "/v1/screen")
+    if name == "status":
+        return android_state(arguments.get("requestId", ""))
+    if name == "stop":
+        return android_stop()
+    if name in ("tap", "swipe", "text"):
+        return android_submit({"kind": name, **arguments})
+    if name == "key":
+        return android_submit({"kind": arguments.get("key")})
+    raise RuntimeError("未知手机工具")
+
+
+def mcp_server():
+    supported = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+    for raw in sys.stdin:
+        request = None
+        try:
+            request = json.loads(raw)
+            method = request.get("method")
+            request_id = request.get("id")
+            if method == "initialize":
+                requested = (request.get("params") or {}).get("protocolVersion")
+                result = {"protocolVersion": requested if requested in supported else "2025-03-26", "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "dsh-whale-android", "version": "1"}}
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": MCP_TOOLS}
+            elif method == "tools/call":
+                params = request.get("params") or {}
+                value = mcp_call(params.get("name"), params.get("arguments") or {})
+                result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}], "isError": value.get("ok") is False}
+            elif method in ("notifications/initialized", "notifications/cancelled"):
+                continue
+            else:
+                if request_id is not None:
+                    emit({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "Method not found"}})
+                continue
+            if request_id is not None:
+                emit({"jsonrpc": "2.0", "id": request_id, "result": result})
+        except Exception as error:
+            if isinstance(request, dict) and request.get("id") is not None:
+                emit({"jsonrpc": "2.0", "id": request["id"], "result": {"content": [{"type": "text", "text": short(str(error), 240)}], "isError": True}})
+
+
 def credential_tls():
     directory = CONFIG.parent
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1569,7 +1767,7 @@ def settings_server(idle=False):
             self.reply(405, {"ok": False, "error": "仅支持 POST"})
 
         def do_POST(self):
-            if self.path != "/credential":
+            if self.path not in ("/credential", "/android-pair", "/android-action"):
                 self.reply(404, {"ok": False, "error": "未知路径"})
                 return
             authorization = self.headers.get("Authorization", "").encode("utf-8")
@@ -1603,6 +1801,21 @@ def settings_server(idle=False):
                 data = json.loads(raw)
             except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
                 self.reply(400, {"ok": False, "error": "JSON 格式无效"})
+                return
+            if self.path == "/android-pair":
+                if not isinstance(data, dict) or set(data) != {"token"}:
+                    self.reply(400, {"ok": False, "error": "请求体必须仅包含 token"})
+                    return
+                try:
+                    self.reply(200, {"ok": True, "value": android_pair(data["token"])})
+                except Exception:
+                    self.reply(502, {"ok": False, "error": "配对失败；请确认 APK 服务已启动并使用新令牌"})
+                return
+            if self.path == "/android-action":
+                try:
+                    self.reply(202, {"ok": True, "value": android_submit(data)})
+                except Exception as error:
+                    self.reply(400, {"ok": False, "error": short(str(error), 180)})
                 return
             if not isinstance(data, dict) or set(data) != {"ref", "value"}:
                 self.reply(400, {"ok": False, "error": "请求体必须仅包含 ref 和 value"})
@@ -1653,6 +1866,14 @@ def main():
             emit(make_settings_snapshot())
         elif len(sys.argv) >= 2 and sys.argv[1] == "settings-server":
             settings_server(len(sys.argv) > 2 and sys.argv[2] == "idle")
+        elif len(sys.argv) >= 2 and sys.argv[1] == "android-status":
+            emit(android_state(sys.argv[2] if len(sys.argv) > 2 else ""))
+        elif len(sys.argv) >= 2 and sys.argv[1] == "android-screenshot":
+            emit(android_screenshot())
+        elif len(sys.argv) >= 2 and sys.argv[1] == "android-stop":
+            emit(android_stop())
+        elif len(sys.argv) >= 2 and sys.argv[1] == "mcp-server":
+            mcp_server()
         elif len(sys.argv) >= 2 and sys.argv[1] == "directories":
             directory_command(sys.argv[2] if len(sys.argv) > 2 else "")
         elif len(sys.argv) >= 2 and sys.argv[1] == "export":
@@ -1668,7 +1889,7 @@ def main():
         ):
             emit(action(sys.argv[1], sys.argv[2:]))
         else:
-            emit({"ok": False, "error": "用法: snapshot | settings | settings-server | directories | export | events | follow | prompt | cancel | create | select-model | approval | answer | reject-question | save-provider | forget-token | save-subagents | select-preset | session-preset | subagent-prompt | subagent-stop"})
+            emit({"ok": False, "error": "用法: snapshot | settings | settings-server | android-status | android-screenshot | android-stop | mcp-server | directories | export | events | follow | prompt | cancel | create | select-model | approval | answer | reject-question | save-provider | forget-token | save-subagents | select-preset | session-preset | subagent-prompt | subagent-stop"})
     except SetupNeeded as error:
         emit({"ok": False, "connected": False, "setup": True, "error": str(error), "sessions": [], "events": [], "mood": "idle"})
     except (HTTPError, URLError, TimeoutError, ConnectionError, OSError) as error:
