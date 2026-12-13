@@ -39,6 +39,7 @@ public class LocalServer implements Runnable {
     private final SharedPreferences preferences;
     private final SystemActions system;
     private final ShellRunner shell;
+    private final BackgroundController background;
     private final ExecutorService io = new ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(8), new ThreadPoolExecutor.AbortPolicy());
     private final ExecutorService actions = Executors.newSingleThreadExecutor();
     private final Map<String, Action> history = new ConcurrentHashMap<>();
@@ -51,7 +52,7 @@ public class LocalServer implements Runnable {
     public LocalServer(Context context) {
         this.context = context;
         preferences = context.getSharedPreferences("pairing", Context.MODE_PRIVATE);
-        system = new SystemActions(context); shell = new ShellRunner(context);
+        system = new SystemActions(context); shell = new ShellRunner(context); background = new BackgroundController(shell);
         if (!preferences.contains("tokenHash")) rotateToken();
     }
 
@@ -121,11 +122,16 @@ public class LocalServer implements Runnable {
         if (method.equals("GET") && path.startsWith("/v1/apps")) { send(output, 200, system.apps(parameter(path, "query")), null); return; }
         if (method.equals("GET") && path.startsWith("/v1/calendar")) { send(output, 200, system.calendar(requiredParameter(path, "start"), requiredParameter(path, "end")), null); return; }
         if (method.equals("GET") && path.equals("/v1/diagnostics")) { send(output, 200, diagnostics(), null); return; }
+        if (method.equals("GET") && path.equals("/v1/selfcheck")) { send(output, 200, SelfCheckRunner.last(), null); return; }
+        if (method.equals("POST") && path.equals("/v1/selfcheck")) { send(output, 200, SelfCheckRunner.run(context), null); return; }
+        if (method.equals("GET") && path.equals("/v1/background/status")) { send(output, 200, background.status(), null); return; }
+        if (method.equals("GET") && path.equals("/v1/background/screen")) { send(output, 200, background.capture(), null); return; }
+        if (method.equals("GET") && path.equals("/v1/background/screenshot")) { send(output, 200, null, background.screenshot()); return; }
         if (method.equals("GET") && path.equals("/v1/actions")) { JSONArray values = new JSONArray(); for (Action action : pending()) values.put(action.json()); send(output, 200, new JSONObject().put("ok", true).put("pending", values), null); return; }
         if (method.equals("GET") && path.startsWith("/v1/actions/")) { Action action = history.get(path.substring("/v1/actions/".length())); send(output, action == null ? 404 : 200, action == null ? error("UNKNOWN_ACTION") : action.json(), null); return; }
         if (method.equals("POST") && path.equals("/v1/pause")) { paused = !paused; send(output, 200, new JSONObject().put("ok", true).put("paused", paused), null); return; }
         if (method.equals("POST") && path.equals("/v1/emergency-stop")) {
-            stopped.set(true); shell.cancel(); for (Action action : history.values()) if (!action.terminal()) action.finish("cancelled", "EMERGENCY_STOP");
+            stopped.set(true); shell.cancel(); background.destroy(); for (Action action : history.values()) if (!action.terminal()) action.finish("cancelled", "EMERGENCY_STOP");
             send(output, 200, new JSONObject().put("ok", true).put("stopped", true), null); ControllerService.stopLater(); return;
         }
         WhaleAccessibilityService accessibility = WhaleAccessibilityService.instance;
@@ -152,8 +158,9 @@ public class LocalServer implements Runnable {
         JSONObject result = new JSONObject().put("ok", true).put("api", 2).put("running", !stopped.get()).put("paused", paused)
                 .put("android", Build.VERSION.RELEASE).put("sdk", Build.VERSION.SDK_INT).put("service", WhaleAccessibilityService.instance != null)
                 .put("canControl", WhaleAccessibilityService.instance != null && !stopped.get()).put("canCapture", WhaleAccessibilityService.instance != null)
-                .put("ocr", true).put("overlay", Settings.canDrawOverlays(context)).put("shellEnabled", shell.enabled()).put("shellIdentity", "app")
-                .put("backgroundDisplay", false).put("backgroundReason", "需要 Shizuku、自连 ADB 或 root；公共 API 不伪造后台屏");
+                .put("ocr", true).put("overlay", Settings.canDrawOverlays(context)).put("shellEnabled", shell.enabled()).put("shellIdentity", shell.backend()).put("shellBackends", shell.status())
+                .put("a11yKeeper", ControllerService.instance == null ? "unknown" : ControllerService.instance.getKeeper().status())
+                .put("backgroundDisplay", background.status().optBoolean("connected")).put("background", background.status()).put("backgroundReason", background.status().optBoolean("available") ? "特权后端已授权，可打开后台屏" : "请在 APK 选择并授权 Shizuku、自连 ADB 或 Root；后台屏需要 Android 14+");
         if (WhaleAccessibilityService.instance != null) result.put("screen", WhaleAccessibilityService.instance.currentStatus());
         if (running != null) result.put("active", running.json());
         return result;
@@ -196,7 +203,7 @@ public class LocalServer implements Runnable {
 
     private boolean isScreenKind(String kind) { return kind.matches("tap|swipe|visual|text|type|scroll|key|collect"); }
     private void validate(JSONObject data, String kind) throws Exception {
-        if (!kind.matches("tap|swipe|visual|text|type|scroll|key|collect|open|intent|notify|clipboard|shell|handoff")) throw new JSONException("UNKNOWN_ACTION_KIND");
+        if (!kind.matches("tap|swipe|visual|text|type|scroll|key|collect|open|intent|notify|clipboard|shell|handoff|bg_open|bg_visual|bg_key|bg_text")) throw new JSONException("UNKNOWN_ACTION_KIND");
         if (kind.equals("tap") && !data.has("id") && !data.has("targetText")) { coordinate(data, "x"); coordinate(data, "y"); }
         if (kind.equals("swipe")) { coordinate(data, "x"); coordinate(data, "y"); coordinate(data, "x2"); coordinate(data, "y2"); duration(data); }
         if ((kind.equals("text") || kind.equals("type")) && data.getString("text").length() > 8192) throw new JSONException("TEXT_TOO_LONG");
@@ -272,14 +279,21 @@ public class LocalServer implements Runnable {
             case "notify": return system.notifyUser(action.data);
             case "clipboard": return system.clipboard(action.data);
             case "shell": return shell.execute(action.data);
+            case "bg_open": case "bg_visual": case "bg_key": case "bg_text": return backgroundAction(action);
             default: throw new IllegalArgumentException("UNKNOWN_SYSTEM_ACTION");
         }
+    }
+    private JSONObject backgroundAction(Action action) throws Exception {
+        String pkg = action.kind.equals("bg_open") ? action.data.optString("app", "") : background.status().optString("package", "");
+        String blocked = preferences.getString("blockedPackages", "");
+        if (pkg.matches("mola\\.whale\\.controller|com\\.android\\.settings|com\\.android\\.packageinstaller|com\\.google\\.android\\.packageinstaller") || java.util.Arrays.asList(blocked.split("\\n")).contains(pkg)) throw new IllegalStateException("BACKGROUND_APP_PROTECTED");
+        return background.action(action.kind, action.data);
     }
     private String sanitize(Exception error) { String message = String.valueOf(error.getMessage()).replaceAll("[\\r\\n]", " "); return error.getClass().getSimpleName() + ": " + message.substring(0, Math.min(160, message.length())); }
 
     public void close() {
         if (!stopped.getAndSet(true)) for (Action action : history.values()) if (!action.terminal()) action.finish("cancelled", "SERVICE_STOPPED");
-        taskConsents.clear(); shell.cancel(); try { if (listener != null) listener.close(); } catch (IOException ignored) { } io.shutdownNow(); actions.shutdownNow();
+        taskConsents.clear(); background.destroy(); shell.close(); try { if (listener != null) listener.close(); } catch (IOException ignored) { } io.shutdownNow(); actions.shutdownNow();
     }
     private String readLine(BufferedInputStream input) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream(); int current, previous = -1;

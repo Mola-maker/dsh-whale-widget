@@ -64,6 +64,8 @@ face "dsh-whale" {
   state androidAuxReply = null
   state androidOcrText = ""
   state androidDetail = ""
+  state phoneSkillPath = "/sdcard/Documents/SKILL.md"
+  state phoneSkillReply = null
 
   source now = clock every 1s
   source modes = android.modes
@@ -79,6 +81,7 @@ face "dsh-whale" {
   source credentialPort = stream(view == "settings" || view == "control" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server" : "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server idle") json
   source androidState = cmd(view == "control" || androidJobId != "" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-status ${sh(androidJobId)}" : "printf '{}'") every 3s json timeout 5s status
   source androidFrame = cmd(view == "control" && androidPreview ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-screenshot" : "printf '{}'") every 5s json timeout 7s status
+  source phoneSkills = cmd(view == "control" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skills" : "printf '{}'") every 15s json timeout 5s status
   source drawer = android.drawer
   source battery = android.battery
   source device = android.device
@@ -97,6 +100,7 @@ face "dsh-whale" {
   let androidAction = android.action ?? {}
   let androidBusy = androidJobId != "" && (androidAction.state == "awaiting_approval" || androidAction.state == "approved" || androidAction.state == "running")
   let androidFramePath = androidFrame.out.path ?? ""
+  let phoneSkillData = phoneSkills.out ?? {}
   let appHits = trim(appQuery) == "" ? (drawer.apps ?? []).filter(a => a.kind == "android" || a.kind == "linux") : rank((drawer.apps ?? []).filter(a => a.kind == "android" || a.kind == "linux"), trim(appQuery))
   let actionResult = reply == null ? null : parseJson(reply)
   let events = snap.events ?? []
@@ -250,6 +254,10 @@ face "dsh-whale" {
         androidOcrText = join(result.lines.map(line => line.text), "\n")
         androidDetail = ""
         toast = "本机 OCR 完成；识别结果已脱敏"
+      } else if result.steps != null {
+        androidDetail = toJson(result.steps)
+        androidOcrText = ""
+        toast = result.ok ? "真实自检全部通过" : "自检部分失败；请查看各项 reason"
       } else if result.recent != null {
         androidDetail = toJson(result.recent)
         androidOcrText = ""
@@ -257,6 +265,14 @@ face "dsh-whale" {
       } else {
         toast = result.ok ? (result.paused == true ? "手机操作已暂停" : result.paused == false ? "手机操作已继续" : "操作完成") : result.error
       }
+    }
+  }
+
+  on phoneSkillReply {
+    if value != null {
+      let result = parseJson(value)
+      toast = result.ok ? "手机技能设置已更新" : result.error
+      refresh()
     }
   }
 
@@ -759,6 +775,7 @@ face "dsh-whale" {
           Button { text: android.paused == true ? "继续" : "暂停"; color: yellow; onTap: androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-pause") }
           Button { text: "手动接管"; color: ghBlue; onTap: { if credentialReady { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "handoff", reason: "请在手机上完成手动步骤，完成后到控制 APK 点继续"}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
           Button { text: "诊断"; color: ghMuted; onTap: androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-diagnostics") }
+          Button { text: "自检"; color: ghGreen; onTap: androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-selfcheck") }
         }
         if androidOcrText != "" { Text { font: mono; text: androidOcrText; fontSize: 10; color: ghText; maxLines: 10; padding: 10; background: pixelPanel } }
         if androidDetail != "" { Text { font: mono; text: androidDetail; fontSize: 9; color: ghMuted; maxLines: 8; padding: 10; background: pixelPanel } }
@@ -820,6 +837,44 @@ face "dsh-whale" {
             Text { font: mono; text: androidReplace ? "[replace]" : "[append]"; fontSize: 10; color: ghCyan; onTap: androidReplace = !androidReplace }
           }
           Button { text: "请求输入（原生确认）"; color: ghBlue; onTap: { if credentialReady && !androidBusy && androidText != "" { androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "text", text: androidText, replace: androidReplace}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } } }
+        }
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "04 // PHONE SKILLS"; fontSize: 10; color: ghGreen }
+          Text { font: pixelFont; text: phoneSkillData.learning == true ? "自动起草已开启 · 仅保存脱敏动作" : "自动起草已关闭"; style: small; color: ghMuted; onTap: phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action learning ${phoneSkillData.learning == true ? "false" : "true"}") }
+          Input { font: mono; text: phoneSkillPath; placeholder: "/sdcard/Documents/SKILL.md"; onChange: phoneSkillPath = trim(value) }
+          Button { text: "导入为待确认草稿"; color: ghBlue; onTap: phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-import ${sh(phoneSkillPath)}") }
+          for d in phoneSkillData.drafts ?? [] key d.id {
+            Column {
+              fill: width
+              gap: 5
+              padding: 8
+              background: pixelPanelAlt
+              Text { font: mono; text: "${d.name} · ${d.source}"; fontSize: 10; color: yellow }
+              Text { font: mono; text: d.document ?? toJson(d.steps); fontSize: 9; color: ghMuted; maxLines: 5 }
+              Row {
+                gap: 7
+                Button { text: "收下"; color: ghGreen; onTap: phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action accept ${sh(d.id)}") }
+                Button { text: "不要"; color: ghMuted; onTap: phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action discard ${sh(d.id)}") }
+              }
+            }
+          }
+          for s in phoneSkillData.skills ?? [] key s.name {
+            Row {
+              fill: width
+              align: center
+              padding: [7, 4]
+              Column {
+                weight: 1
+                Text { font: mono; text: "${s.name} · ${s.state}"; fontSize: 10; color: s.state == "suspended" ? ghMuted : ghGreen }
+                Text { font: pixelFont; text: "${s.uses} 次 · ${s.executable ? "可回放" : "文档参考"}"; style: small; color: ghMuted }
+              }
+              Text { font: mono; text: s.state == "suspended" ? "[enable]" : "[disable]"; fontSize: 10; color: ghBlue; onTap: phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action ${s.state == "suspended" ? "enable" : "disable"} ${sh(s.name)}") }
+            }
+          }
         }
       }
     }

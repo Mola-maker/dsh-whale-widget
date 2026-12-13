@@ -16,7 +16,7 @@ public class ControlOverlay {
     private final ControllerService service;
     private final WindowManager manager;
     private WindowManager.LayoutParams layout;
-    private LinearLayout view;
+    private DraggableLayout view;
 
     public ControlOverlay(ControllerService service) { this.service = service; manager = service.getSystemService(WindowManager.class); }
 

@@ -11,7 +11,9 @@
 - 确认卡支持拒绝/允许本次；提问卡支持单选、多选、自填答案和拒绝回答。回执带当前连接的 `clientId`，不会只隐藏本地卡片。
 - Android 语音输入、分档触感、消息复制/分享，以及完成、错误和待确认系统通知；通知可在工作台关闭。遵循系统省电模式降低帧率。
 - 「手机」页通过原创原生 APK 提供 Android 11+ 编号控件树、本机中文 OCR、按需截图、按 ID/文字/坐标点按与长按、四向滚动、Unicode 输入与提交、返回/主页/最近任务/通知栏、列表收集和人工接管。系统工具包括应用列表与启动、URL、闹钟、计时器、日程、拨号、短信草稿、分享、导航、系统设置、通知、剪贴板、只读日历和诊断。
-- 连续 `run` 支持最多 30 步、字面选择器、条件等待、后置检查、可选目标和参数化技能文件；原生「本轮允许」仅对当前随机任务、同一应用和同类屏幕动作有效。独立 Android Shell 使用 App UID，每条命令仍逐次审批，不冒充 ADB/Shizuku/root。
+- 连续 `run` 支持最多 30 步、字面选择器、条件等待、后置检查、可选目标和参数化技能；原生「本轮允许」仅对当前随机任务、同一应用和同类主屏动作有效。Android Shell 可选 App、Shizuku/Sui、Root 或自连 ADB，返回真实 UID、退出码、超时和截断状态，每条命令仍逐次审批。
+- Root/Shizuku/ADB 可为 APK 授予 `WRITE_SECURE_SETTINGS`，在用户主动开启后自动恢复本 APK 的无障碍服务并保留其他服务；失败指数退避到 10 分钟。Android 14+ 可通过特权 `app_process` 创建真实后台 Display，以 `b编号` 截图、本机 OCR、文字定位、坐标手势、输入和系统键操作，绝不回退到主屏。
+- 固定 SelfCheck Activity 通过真实无障碍执行点击、Unicode 输入、滚动、截图和 OCR，并逐项报告 passed/failed/unknown。手机技能支持脱敏自动草稿、30 天过期、Markdown 导入、审阅收下、文档参考、JSON 回放、手动停用和最近五次结果自动停用。
 - APK 仅监听 `127.0.0.1:38742`，使用随机 256 位配对令牌；变更操作只能在带防截屏的原生界面批准，60 秒过期，模型无法通过 HTTP 自行批准。可选悬浮条提供暂停、继续和停止，「不碰」名单拒绝指定应用的屏幕动作。
 - 「应用」页搜索并启动真实 Android / Linux 软件，提供媒体、Wi-Fi、蓝牙、显示和声音控制。
 - 「桌面」页打开本机终端、系统监控、文件管理器、配置编辑器和自定义命令。DSH 的远程 Computer Use 只支持 macOS 主机，Linux 页面不会伪装有点击或截图权限。
@@ -55,8 +57,9 @@ APK 会复制到 `/sdcard/Download/dsh-whale-controller.apk`。用 Android 文�
 2. 在 face 的「手机」页粘贴到密码输入框，回车配对。Python 将令牌写入权限 `600` 的 `~/.config/dsh-whale/controller.json`，不进入 Owl、persist 或命令行。
 3. 回到手机页开启预览、本机 OCR、暂停、诊断或人工接管，也可提交点按、滑动、文本和导航请求。到 APK 核对完整动作并点「允许一次」；连续计划可额外选「本轮允许」。Widget 与模型请求都不能绕过首次原生审批。
 4. 文本可写入指定或当前聚焦的可编辑控件；密码字段默认交还用户。文字已写入但提交不支持时会明确报告，不能重放整个输入。锁屏、`FLAG_SECURE`、系统设置、安装器、控制 APK 自身和「不碰」名单受到限制或明确拒绝。
-5. 需要悬浮条时在 APK 主动授权并开启；需要日历时单独授予只读权限。Shell 默认关闭，开启后也不是特权 Shell，命令限 2048 UTF-8 字节、100–60000 ms、64 KiB 输出。
-6. 「紧急停止手机控制」关闭原生服务并取消未执行操作；已完成的点击和文本无法撤销。紧急停止在 DSH 断线时也可用，重新控制前需在 APK 主动启动服务。
+5. 需要悬浮条时在 APK 主动授权并开启；需要日历时单独授予只读权限。Shell 默认关闭，命令限 2048 UTF-8 字节、100–60000 ms、64 KiB 输出。选择 Shizuku/Sui 后需授予其权限；Root 由 Root 管理器确认；自连 ADB 在无线调试中输入六位配对码与配对端口（可自动发现），再连接不同的连接端口。配对码不保存，ADB 私钥仅存 APK 私有目录。
+6. 自动恢复无障碍需先选择 Root/Shizuku/ADB 后端，再点「授权并开启自动恢复无障碍」。后台屏在 Android 14+ 使用同一后端，先通过 `open(app, background:true)` 打开包名，再用 `screen(background:true)` 获取 OCR 与 `b编号`。后台树是 OCR 文字而非完整无障碍树，`gone`、输入回读和应用前台证明不会被伪造。
+7. 「紧急停止手机控制」关闭原生服务并取消未执行操作；已完成的点击和文本无法撤销。紧急停止在 DSH 断线时也可用，重新控制前需在 APK 主动启动服务。
 
 远程 DSH 主机不能访问手机的回环地址，工具会明确拒绝；不要把 APK 改绑 `0.0.0.0` 或暴露到局域网。Android 10 及以下不支持本方案的截图，本 APK 最低要求 Android 11。
 
@@ -86,7 +89,7 @@ APK 会复制到 `/sdcard/Download/dsh-whale-controller.apk`。用 Android 文�
 
 重启 DSH Host 后提供 `apps/open/intent/calendar_list/notify/clipboard/screen/collect/tap/type/scroll/key/tap_xy/run/handoff/android_shell/diagnostics/status/stop`，并保留 `swipe/text` 兼容接口。除状态与紧急停止外，工具先经过 DSH 单次审批，再由 APK 对设备变更逐步审批。请使用允许询问审批的 preset；`danger-full-access` 的 `approval: never` 会拒绝询问，并非自动放行。当前 Step 5 配置仅声明文本输入，因此 MCP 的 `screen` 返回脱敏节点树和截图路径，不把图片强行塞进纯文本模型上下文。
 
-参数化技能可放在 `~/.config/dsh-whale/phone-skills.json`，格式为 `{"技能名":{"steps":[...]}}`，文本参数使用 `{{参数名}}`，再通过 `run(skill, params)` 调用。技能不会绕过任何审批。OCR 使用 ML Kit 本机中文识别，识别结果可能发给当前模型；SDK 的隐私及使用统计以 Google ML Kit 条款为准。
+「手机 → PHONE SKILLS」可开关自动起草、从 `/sdcard/Documents` 或 `/sdcard/Download` 导入 UTF-8 `.md`、审阅并收下/拒绝草稿，以及停用/启用技能。五节标题支持中英文；`步骤`中可附带 ```json 代码块提供 1..30 步回放。文本参数使用 `{{参数名}}`，再通过 `run(skill, params)` 调用。纯文档技能只作为模型操作参考。未收下的草稿不能执行，任何技能都不会绕过审批。存储仍兼容旧的 `~/.config/dsh-whale/phone-skills.json` 映射格式。OCR 使用 ML Kit 本机中文识别，识别结果可能发给当前模型；SDK 的隐私及使用统计以 Google ML Kit 条款为准。
 
 ## 连接 DSHarness
 
@@ -129,7 +132,8 @@ chmod 600 ~/.config/dsh-whale/config.json
 - 系统监控优先使用 `btop`，未安装时回退到 `top`。桌面按钮控制 Android 内的 Linux，不会误称为远程主机的点击权限。
 - DSH Computer Use 目前仅支持 macOS；Windows/Linux 远程桌面点击不可用时，仍可使用本机终端和 GUI。
 - 本机并发建议只是资源提示，DSH 在远程桌面运行时可在「子代理」手动设置更高上限。
-- Shizuku/Sui/root、自连 ADB、Android 14+ 不打扰后台屏和自动恢复无障碍属于额外特权后端，本 APK 不用公共 API 冒充这些能力；相关调用会返回明确原因。自动技能学习、独立快速操作模型、厂商灵动岛与完整上游自检报告不在本机公共 API 驱动内。核心屏幕与系统工具不依赖这些可选后端。
+- Shizuku/Sui、Root 和自连 ADB 需要相应服务、系统授权或无线调试；不可用时会明确报错，不自动切换后端重放。后台屏需要 Android 14+，其实现依赖特权 `app_process` 和 Android 内部 `ActivityThread`，OEM 限制或未来系统变化可能造成兼容差异；自检中的未运行/失败项目不会算通过。自动恢复只在 APK 进程仍存活时工作，系统强制停止后必须手动重新打开。
+- 后台读屏目前是截图+OCR，不等同完整无障碍控件树；后台输入的文字读回和应用前台证据有限。独立快速操作模型、厂商灵动岛、OEM 实时活动和上游完整云端评测不在本驱动内。核心主屏与系统工具不依赖这些可选后端。
 
 ## 检查
 
@@ -145,7 +149,7 @@ owl-check 80-dsh-whale.owl
 - `80-dsh-whale.owl`：像素风 face 与交互。
 - `dsh-whale-bridge.py`：DSH 登录、会话读取、follow 流式草稿及 prompt/cancel/create 操作；目录选择、Markdown/ZIP 导出、Provider/子代理设置、子会话控制和证书固定的本机 HTTPS 凭据服务。
 - `install.py`：下载官方素材、校验字体并生成高清帧，可将已构建 APK 复制到 Android Download。
-- `android-controller/`：Java 原生控制 APK、前台服务与悬浮条、无障碍/OCR/系统 Intent/Shell、回环 HTTP 和原生逐步审批界面；包含 Gradle Wrapper，OCR 使用 ML Kit 依赖。
+- `android-controller/`：Java 原生控制 APK、前台服务与悬浮条、无障碍/OCR/系统 Intent、Root/Shizuku/ADB Shell、后台 Display、自检和原生审批界面；包含 Gradle Wrapper。依赖包括 ML Kit、Shizuku（MIT）、libadb-android（Apache-2.0 选项，传递 spake2-android LGPL-3.0）、Conscrypt（Apache-2.0）和 BouncyCastle（MIT）。
 - `dsh-whale-phone-policy.mjs`：只约束 `mcp__phone__*` 的 DSH 单次审批策略。
 
 ## 许可与素材

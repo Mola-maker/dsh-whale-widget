@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler();
     private LinearLayout requests;
     private TextView status;
+    private TextView privilegedStatus;
     private String newToken;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -69,15 +70,51 @@ public class MainActivity extends Activity {
         Button calendar = button("授权只读日历");
         calendar.setOnClickListener(view -> requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR}, 2));
         content.addView(calendar);
-        Button shell = button("切换 Android Shell（App UID）");
+        Button selfCheck = button("运行真实手机控制自检");
+        selfCheck.setOnClickListener(view -> new Thread(() -> { org.json.JSONObject result = SelfCheckRunner.run(this); runOnUiThread(() -> Toast.makeText(this, result.optBoolean("ok") ? "自检全部通过" : "自检未全部通过，请在诊断中查看各项原因", Toast.LENGTH_LONG).show()); }).start());
+        content.addView(selfCheck);
+        Button shell = button("开关 Android Shell");
         shell.setOnClickListener(view -> {
             ControllerService service = ControllerService.instance;
             if (service == null) { Toast.makeText(this, "请先启动控制服务", Toast.LENGTH_SHORT).show(); return; }
             boolean enabled = !service.getServer().getShell().enabled();
             service.getServer().getShell().setEnabled(enabled);
-            Toast.makeText(this, (enabled ? "已开启" : "已关闭") + "；不是 ADB、Shizuku 或 root，每条命令仍需原生确认", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, (enabled ? "已开启" : "已关闭") + "；每条命令仍需原生确认", Toast.LENGTH_LONG).show();
         });
         content.addView(shell);
+        Button backend = button("切换 Shell 后端：App → Shizuku/Sui → Root → ADB");
+        backend.setOnClickListener(view -> {
+            ControllerService service = ControllerService.instance; if (service == null) return;
+            ShellRunner runner = service.getServer().getShell();
+            String next = runner.backend().equals("app") ? "shizuku" : runner.backend().equals("shizuku") ? "root" : runner.backend().equals("root") ? "adb" : "app";
+            runner.setBackend(next); if (next.equals("shizuku")) runner.requestShizukuPermission();
+            Toast.makeText(this, "Shell 后端：" + next + "；身份以每次执行结果为准", Toast.LENGTH_SHORT).show();
+        });
+        content.addView(backend);
+        EditText pairCode = new EditText(this); pairCode.setHint("无线调试六位配对码（不保存）"); pairCode.setTextColor(TEXT); pairCode.setHintTextColor(MUTED); pairCode.setSingleLine(true); content.addView(pairCode);
+        EditText pairPort = new EditText(this); pairPort.setHint("配对端口；留空自动发现"); pairPort.setTextColor(TEXT); pairPort.setHintTextColor(MUTED); pairPort.setSingleLine(true); content.addView(pairPort);
+        Button adbPair = button("配对本机无线调试 ADB");
+        adbPair.setOnClickListener(view -> {
+            ControllerService service = ControllerService.instance; if (service == null) return;
+            String code = pairCode.getText().toString().trim(); int port = integer(pairPort.getText().toString());
+            new Thread(() -> { boolean ok = service.getServer().getShell().pairAdb(code, port); runOnUiThread(() -> { pairCode.setText(""); Toast.makeText(this, ok ? "ADB 配对成功" : "ADB 配对失败，请核对配对码和端口", Toast.LENGTH_LONG).show(); }); }).start();
+        });
+        content.addView(adbPair);
+        EditText connectPort = new EditText(this); connectPort.setHint("连接端口；留空自动发现"); connectPort.setTextColor(TEXT); connectPort.setHintTextColor(MUTED); connectPort.setSingleLine(true); content.addView(connectPort);
+        Button adbConnect = button("连接本机 ADB");
+        adbConnect.setOnClickListener(view -> {
+            ControllerService service = ControllerService.instance; if (service == null) return;
+            int port = integer(connectPort.getText().toString());
+            new Thread(() -> { boolean ok = service.getServer().getShell().connectAdb(port); runOnUiThread(() -> Toast.makeText(this, ok ? "ADB 已连接" : "ADB 连接失败", Toast.LENGTH_LONG).show()); }).start();
+        });
+        content.addView(adbConnect);
+        Button keeper = button("授权并开启自动恢复无障碍");
+        keeper.setOnClickListener(view -> {
+            ControllerService service = ControllerService.instance; if (service == null) return;
+            new Thread(() -> { boolean ok = service.getServer().getShell().grantSecureSettings(); if (ok) service.getKeeper().setEnabled(true); runOnUiThread(() -> Toast.makeText(this, ok ? "已授权并开启自动恢复" : "未取得权限；请选择 Root/Shizuku/ADB 后端后重试", Toast.LENGTH_LONG).show()); }).start();
+        });
+        content.addView(keeper);
+        privilegedStatus = text("正在读取特权后端状态…", 13, MUTED); content.addView(privilegedStatus);
         EditText blocked = new EditText(this);
         blocked.setHint("不碰的应用包名，例如 com.example.bank"); blocked.setTextColor(TEXT); blocked.setHintTextColor(MUTED); blocked.setSingleLine(true);
         content.addView(blocked);
@@ -131,6 +168,8 @@ public class MainActivity extends Activity {
         return view;
     }
 
+    private int integer(String value) { try { return Integer.parseInt(value.trim()); } catch (Exception error) { return 0; } }
+
     private Button button(String value) {
         Button view = new Button(this);
         view.setText(value); view.setTextColor(TEXT); view.setGravity(Gravity.CENTER);
@@ -148,6 +187,7 @@ public class MainActivity extends Activity {
             requests.removeAllViews();
             if (service != null) {
                 try {
+                    privilegedStatus.setText(getString(R.string.privileged_status, service.getServer().getShell().status().toString(), service.getKeeper().status()));
                     List<LocalServer.Action> pending = service.getServer().pending();
                     for (LocalServer.Action action : pending) {
                         String detail = action.kind + " · " + action.data.toString();

@@ -15,6 +15,7 @@ public class ControllerService extends Service {
     static ControllerService instance;
     private LocalServer server;
     private ControlOverlay overlay;
+    private A11yKeeper keeper;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -36,6 +37,8 @@ public class ControllerService extends Service {
         else startForeground(1, notification);
         server = new LocalServer(this);
         overlay = new ControlOverlay(this);
+        keeper = new A11yKeeper(this, new Handler(Looper.getMainLooper()));
+        keeper.start();
         overlay.show();
         new Thread(server, "whale-loopback").start();
     }
@@ -46,6 +49,7 @@ public class ControllerService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (keeper != null) keeper.close();
         if (overlay != null) overlay.close();
         if (server != null) server.close();
         instance = null;
@@ -53,6 +57,7 @@ public class ControllerService extends Service {
     }
 
     LocalServer getServer() { return server; }
+    A11yKeeper getKeeper() { return keeper; }
     void showOverlay() { if (overlay != null) overlay.show(); }
 
     static void stopLater() {
