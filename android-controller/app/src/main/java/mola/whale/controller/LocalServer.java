@@ -45,9 +45,11 @@ public class LocalServer implements Runnable {
     private final Map<String, Action> history = new ConcurrentHashMap<>();
     private final Map<String, Boolean> taskConsents = new ConcurrentHashMap<>();
     private final AtomicBoolean stopped = new AtomicBoolean();
+    private final Object pauseMonitor = new Object();
     private volatile ServerSocket listener;
     private volatile Action running;
     private volatile boolean paused;
+    private volatile Runnable activityListener;
 
     public LocalServer(Context context) {
         this.context = context;
@@ -71,8 +73,45 @@ public class LocalServer implements Runnable {
     }
     public void setVisible(boolean value) { system.setVisible(value); }
     public ShellRunner getShell() { return shell; }
-    public void setPaused(boolean value) { paused = value; }
+    public void setActivityListener(Runnable value) { activityListener = value; }
+    public void setPaused(boolean value) {
+        if (paused == value) return;
+        paused = value;
+        synchronized (pauseMonitor) { pauseMonitor.notifyAll(); }
+        activityChanged();
+    }
     public boolean isPaused() { return paused; }
+    private void activityChanged() {
+        Runnable listener = activityListener;
+        if (listener != null) listener.run();
+    }
+    private void wakeActions() { synchronized (pauseMonitor) { pauseMonitor.notifyAll(); } }
+
+    public ActivitySnapshot activitySnapshot() {
+        Action current = null, latest = null;
+        long now = System.currentTimeMillis();
+        for (Action action : history.values()) {
+            action.expireIfNeeded();
+            if (!action.terminal()) {
+                if (current == null || action.created > current.created) current = action;
+            } else if (action.finishedAt > 0 && now - action.finishedAt < 8000 && (latest == null || action.finishedAt > latest.finishedAt)) latest = action;
+        }
+        Action selected = current != null ? current : latest;
+        if (selected == null) return null;
+        String target = selected.data.optString("expectedPackage", selected.data.optString("app", selected.data.optString("url", "")));
+        long expiresAt = selected.state.equals("awaiting_approval") ? selected.created + selected.approvalTimeout() : 0;
+        return new ActivitySnapshot(selected.kind, selected.state, selected.error, target, selected.created, expiresAt, paused && current != null);
+    }
+
+    public static class ActivitySnapshot {
+        public final String kind, state, error, target;
+        public final long created, expiresAt;
+        public final boolean paused;
+        ActivitySnapshot(String kind, String state, String error, String target, long created, long expiresAt, boolean paused) {
+            this.kind = kind; this.state = state; this.error = error; this.target = target; this.created = created; this.expiresAt = expiresAt; this.paused = paused;
+        }
+        public boolean terminal() { return state.matches("succeeded|failed|cancelled|denied|expired"); }
+    }
 
     @Override public void run() {
         try {
@@ -129,9 +168,9 @@ public class LocalServer implements Runnable {
         if (method.equals("GET") && path.equals("/v1/background/screenshot")) { send(output, 200, null, background.screenshot()); return; }
         if (method.equals("GET") && path.equals("/v1/actions")) { JSONArray values = new JSONArray(); for (Action action : pending()) values.put(action.json()); send(output, 200, new JSONObject().put("ok", true).put("pending", values), null); return; }
         if (method.equals("GET") && path.startsWith("/v1/actions/")) { Action action = history.get(path.substring("/v1/actions/".length())); send(output, action == null ? 404 : 200, action == null ? error("UNKNOWN_ACTION") : action.json(), null); return; }
-        if (method.equals("POST") && path.equals("/v1/pause")) { paused = !paused; send(output, 200, new JSONObject().put("ok", true).put("paused", paused), null); return; }
+        if (method.equals("POST") && path.equals("/v1/pause")) { setPaused(!paused); send(output, 200, new JSONObject().put("ok", true).put("paused", paused), null); return; }
         if (method.equals("POST") && path.equals("/v1/emergency-stop")) {
-            stopped.set(true); shell.cancel(); background.destroy(); for (Action action : history.values()) if (!action.terminal()) action.finish("cancelled", "EMERGENCY_STOP");
+            stopped.set(true); wakeActions(); shell.cancel(); background.destroy(); for (Action action : history.values()) if (!action.terminal()) action.finish("cancelled", "EMERGENCY_STOP");
             send(output, 200, new JSONObject().put("ok", true).put("stopped", true), null); ControllerService.stopLater(); return;
         }
         WhaleAccessibilityService accessibility = WhaleAccessibilityService.instance;
@@ -160,6 +199,7 @@ public class LocalServer implements Runnable {
                 .put("canControl", WhaleAccessibilityService.instance != null && !stopped.get()).put("canCapture", WhaleAccessibilityService.instance != null)
                 .put("ocr", true).put("overlay", Settings.canDrawOverlays(context)).put("shellEnabled", shell.enabled()).put("shellIdentity", shell.backend()).put("shellBackends", shell.status())
                 .put("a11yKeeper", ControllerService.instance == null ? "unknown" : ControllerService.instance.getKeeper().status())
+                .put("liveActivity", ControllerService.instance == null || ControllerService.instance.getLiveActivity() == null ? new JSONObject().put("enabled", LiveActivity.isEnabled(context)) : ControllerService.instance.getLiveActivity().statusJson())
                 .put("backgroundDisplay", background.status().optBoolean("connected")).put("background", background.status()).put("backgroundReason", background.status().optBoolean("available") ? "特权后端已授权，可打开后台屏" : "请在 APK 选择并授权 Shizuku、自连 ADB 或 Root；后台屏需要 Android 14+");
         if (WhaleAccessibilityService.instance != null) result.put("screen", WhaleAccessibilityService.instance.currentStatus());
         if (running != null) result.put("active", running.json());
@@ -194,9 +234,10 @@ public class LocalServer implements Runnable {
         if (kind.equals("visual")) accessibility.prepareVisual(data);
         Action action = new Action(id, kind, canonical, data); Action raced = history.putIfAbsent(id, action);
         if (raced != null) return raced;
+        activityChanged();
         String taskId = data.optString("taskId", ""), expected = data.optString("expectedPackage", "");
         if (!taskId.isEmpty() && taskConsents.containsKey(taskId + "|" + expected + "|" + kind) && accessibility != null && expected.equals(accessibility.currentStatus().optString("package"))) {
-            action.state = "approved"; actions.execute(() -> execute(action));
+            action.state = "approved"; activityChanged(); actions.execute(() -> execute(action));
         }
         return action;
     }
@@ -232,6 +273,7 @@ public class LocalServer implements Runnable {
         if (!allowed) { action.finish("denied", "USER_DENIED"); return; }
         if (action.kind.equals("handoff")) { action.result = new JSONObject(); try { action.result.put("continued", true); } catch (JSONException ignored) { } action.finish("succeeded", null); return; }
         action.state = "approved";
+        activityChanged();
         try {
             if (isScreenKind(action.kind)) {
                 String target = action.data.optString("expectedPackage", ""); if (target.isEmpty()) { action.finish("failed", "TARGET_MISSING"); return; }
@@ -245,9 +287,9 @@ public class LocalServer implements Runnable {
 
     private void execute(Action action) {
         if (stopped.get()) { action.finish("cancelled", "STOPPED"); return; }
-        running = action; action.state = "running";
+        running = action; action.state = "running"; activityChanged();
         try {
-            while (paused && !stopped.get()) Thread.sleep(150);
+            synchronized (pauseMonitor) { while (paused && !stopped.get()) pauseMonitor.wait(); }
             if (stopped.get()) { action.finish("cancelled", "STOPPED"); return; }
             if (!isScreenKind(action.kind)) { action.result = systemAction(action); action.finish("succeeded", null); return; }
             WhaleAccessibilityService accessibility = WhaleAccessibilityService.instance; if (accessibility == null) { action.finish("failed", "ACCESSIBILITY_DISABLED"); return; }
@@ -269,7 +311,7 @@ public class LocalServer implements Runnable {
             if (action.result == null) action.result = accessibility.screen(true);
             action.result.put("screenChanged", true); action.finish(success ? "succeeded" : "failed", success ? null : "ACTION_NOT_SUPPORTED");
         } catch (Exception error) { action.finish("failed", sanitize(error)); }
-        finally { running = null; }
+        finally { running = null; activityChanged(); }
     }
 
     private JSONObject systemAction(Action action) throws Exception {
@@ -292,7 +334,8 @@ public class LocalServer implements Runnable {
     private String sanitize(Exception error) { String message = String.valueOf(error.getMessage()).replaceAll("[\\r\\n]", " "); return error.getClass().getSimpleName() + ": " + message.substring(0, Math.min(160, message.length())); }
 
     public void close() {
-        if (!stopped.getAndSet(true)) for (Action action : history.values()) if (!action.terminal()) action.finish("cancelled", "SERVICE_STOPPED");
+        stopped.set(true); wakeActions(); activityListener = null;
+        for (Action action : history.values()) if (!action.terminal()) action.finish("cancelled", "SERVICE_STOPPED");
         taskConsents.clear(); background.destroy(); shell.close(); try { if (listener != null) listener.close(); } catch (IOException ignored) { } io.shutdownNow(); actions.shutdownNow();
     }
     private String readLine(BufferedInputStream input) throws IOException {
@@ -308,15 +351,16 @@ public class LocalServer implements Runnable {
     }
     private void close(Socket socket) { try { socket.close(); } catch (IOException ignored) { } }
 
-    public static class Action {
+    public class Action {
         public final String id, kind, canonical; public final JSONObject data; public final long created = System.currentTimeMillis();
-        public volatile String state = "awaiting_approval", error; public volatile JSONObject result;
+        public volatile String state = "awaiting_approval", error; public volatile JSONObject result; public volatile long finishedAt;
         Action(String id, String kind, String canonical, JSONObject data) { this.id = id; this.kind = kind; this.canonical = canonical; this.data = data; }
         public boolean terminal() { return state.matches("succeeded|failed|cancelled|denied|expired"); }
         long approvalTimeout() { return kind.equals("handoff") ? 600000 : 60000; }
-        void finish(String result, String reason) { state = result; error = reason; }
+        void finish(String result, String reason) { error = reason; finishedAt = System.currentTimeMillis(); state = result; activityChanged(); }
+        void expireIfNeeded() { if (state.equals("awaiting_approval") && System.currentTimeMillis() - created >= approvalTimeout()) finish("expired", "APPROVAL_EXPIRED"); }
         public JSONObject json() {
-            if (state.equals("awaiting_approval") && System.currentTimeMillis() - created >= approvalTimeout()) finish("expired", "APPROVAL_EXPIRED");
+            expireIfNeeded();
             try { return new JSONObject().put("id", id).put("requestId", id).put("kind", kind).put("state", state).put("createdAt", created).put("payload", data).put("result", result == null ? JSONObject.NULL : result).put("error", error == null ? JSONObject.NULL : error); }
             catch (JSONException impossible) { throw new AssertionError(impossible); }
         }

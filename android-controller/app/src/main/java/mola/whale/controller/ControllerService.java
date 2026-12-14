@@ -15,6 +15,7 @@ public class ControllerService extends Service {
     static ControllerService instance;
     private LocalServer server;
     private ControlOverlay overlay;
+    private LiveActivity liveActivity;
     private A11yKeeper keeper;
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -37,6 +38,8 @@ public class ControllerService extends Service {
         else startForeground(1, notification);
         server = new LocalServer(this);
         overlay = new ControlOverlay(this);
+        liveActivity = new LiveActivity(this);
+        server.setActivityListener(this::activityChanged);
         keeper = new A11yKeeper(this, new Handler(Looper.getMainLooper()));
         keeper.start();
         overlay.show();
@@ -44,19 +47,31 @@ public class ControllerService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && "STOP".equals(intent.getAction())) stopSelf();
+        if (intent != null) {
+            if ("STOP".equals(intent.getAction())) stopSelf();
+            else if ("PAUSE".equals(intent.getAction()) && server != null) server.setPaused(true);
+            else if ("RESUME".equals(intent.getAction()) && server != null) server.setPaused(false);
+        }
         return START_NOT_STICKY;
     }
 
     @Override public void onDestroy() {
+        if (server != null) server.setActivityListener(null);
         if (keeper != null) keeper.close();
+        if (liveActivity != null) liveActivity.close();
         if (overlay != null) overlay.close();
         if (server != null) server.close();
         instance = null;
         super.onDestroy();
     }
 
+    private void activityChanged() {
+        if (liveActivity != null) liveActivity.refresh();
+        if (overlay != null) overlay.refresh();
+    }
+
     LocalServer getServer() { return server; }
+    LiveActivity getLiveActivity() { return liveActivity; }
     A11yKeeper getKeeper() { return keeper; }
     void showOverlay() { if (overlay != null) overlay.show(); }
 

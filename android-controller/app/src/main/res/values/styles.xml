@@ -2,8 +2,9 @@
     <style name="Theme.WhaleController" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">monospace</item>
         <item name="android:colorAccent">#58A6FF</item>
-        <item name="android:navigationBarColor">#0D1117</item>
-        <item name="android:statusBarColor">#0D1117</item>
+        <item name="android:navigationBarColor">#040B13</item>
+        <item name="android:statusBarColor">#07111F</item>
+        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowBackground">#0D1117</item>
     </style>

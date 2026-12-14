@@ -1,0 +1,11 @@
+{
+  "name": "dsh-whale-oar-backend",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.153.0"
+  }
+}

@@ -1,11 +1,10 @@
 package mola.whale.controller;
 
 import android.app.Activity;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.widget.Button;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -20,13 +19,14 @@ public class SelfCheckActivity extends Activity {
     @android.annotation.SuppressLint("SetTextI18n")
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState); instance = this;
-        LinearLayout content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(30, 30, 30, 30);
-        ScrollView scroll = new ScrollView(this); scroll.addView(content); setContentView(scroll);
-        TextView title = new TextView(this); title.setText("SELF_CHECK_TARGET"); title.setTextSize(22); content.addView(title);
-        Button tap = new Button(this); tap.setText("SELF_CHECK_TAP"); tap.setOnClickListener(view -> taps++); content.addView(tap);
-        EditText input = new EditText(this); input.setHint("SELF_CHECK_INPUT"); input.setSingleLine(true); content.addView(input);
+        LinearLayout content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); int side = PixelUi.dp(this, 16); content.setPadding(side, side, side, side);
+        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setBackground(PixelUi.background()); scroll.addView(content); setContentView(scroll);
+        PixelWhaleView whale = new PixelWhaleView(this); whale.setMood("working"); content.addView(whale, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PixelUi.dp(this, 110)));
+        TextView title = PixelUi.text(this, "SELF_CHECK_TARGET", 22, PixelUi.TEXT); PixelUi.add(content, title);
+        PixelButton tap = PixelUi.button(this, "SELF_CHECK_TAP", PixelUi.GREEN); tap.setOnClickListener(view -> { taps++; tap.flash(); }); PixelUi.add(content, tap, 8);
+        EditText input = PixelUi.input(this, "SELF_CHECK_INPUT"); PixelUi.add(content, input, 8);
         input.addTextChangedListener(new TextWatcher() { @Override public void beforeTextChanged(CharSequence s,int a,int b,int c){} @Override public void onTextChanged(CharSequence s,int a,int b,int c){} @Override public void afterTextChanged(Editable s){entered=s.toString();} });
-        for (int i = 0; i < 40; i++) { TextView row = new TextView(this); row.setText("SELF_CHECK_ROW_" + i); row.setTextSize(18); row.setPadding(10, 25, 10, 25); content.addView(row); }
+        for (int i = 0; i < 40; i++) { TextView row = PixelUi.text(this, "SELF_CHECK_ROW_" + i, 18, i % 2 == 0 ? PixelUi.TEXT : PixelUi.CYAN); row.setPadding(PixelUi.dp(this, 10), PixelUi.dp(this, 12), PixelUi.dp(this, 10), PixelUi.dp(this, 12)); row.setBackground(PixelUi.panel(this, i % 2 == 0 ? PixelUi.BORDER : PixelUi.BLUE)); PixelUi.add(content, row, 5); }
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> { if (y != oldY) scrolled = true; });
     }
     public int taps() { return taps; }

@@ -2384,9 +2384,57 @@ def settings_server(idle=False):
         server.server_close()
 
 
+def can_start_local():
+    try:
+        if not CONFIG.is_file() or CONFIG.stat().st_size == 0:
+            return True
+        base, _ = load_config()
+        return urlsplit(base).hostname in ("127.0.0.1", "localhost", "::1")
+    except (OSError, SetupNeeded):
+        return False
+
+
+def serve_local():
+    if not can_start_local():
+        raise SetupNeeded("当前配置不是可启动的本机 DSH；请先检查或编辑连接配置")
+    print("正在启动本机 DSH；请保持这个终端窗口打开。", flush=True)
+    process = subprocess.Popen(
+        ["dsh", "--profile", "web", "--no-open"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    ready = False
+    try:
+        for line in process.stdout:
+            match = re.search(r"https?://[^\s]+[?&]token=[^\s]+", line)
+            if not match:
+                continue
+            write_private_json(CONFIG, {"launchUrl": match.group(0)})
+            cookie_file().unlink(missing_ok=True)
+            print("DSH 已就绪，大肥鱼连接配置已更新。回到主页点“刷新”。", flush=True)
+            ready = True
+            break
+        if not ready:
+            raise RuntimeError("DSH 启动失败或未输出连接地址，请检查 dsh 安装与端口占用")
+        for _ in process.stdout:
+            pass
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
 def main():
     try:
-        if len(sys.argv) >= 2 and sys.argv[1] == "snapshot":
+        if len(sys.argv) >= 2 and sys.argv[1] == "serve":
+            serve_local()
+        elif len(sys.argv) >= 2 and sys.argv[1] == "snapshot":
             emit(snapshot_with_cache(sys.argv[2] if len(sys.argv) > 2 else ""))
         elif len(sys.argv) >= 2 and sys.argv[1] == "settings":
             emit(make_settings_snapshot())
@@ -2431,14 +2479,14 @@ def main():
         ):
             emit(action(sys.argv[1], sys.argv[2:]))
         else:
-            emit({"ok": False, "error": "用法: snapshot | settings | settings-server | android-status | android-screenshot | android-stop | android-pause | android-ocr | android-diagnostics | android-selfcheck | phone-skills | phone-skill-import | phone-skill-action | mcp-server | directories | export | events | follow | prompt | cancel | create | select-model | approval | answer | reject-question | save-provider | forget-token | save-subagents | select-preset | session-preset | subagent-prompt | subagent-stop"})
+            emit({"ok": False, "error": "用法: serve | snapshot | settings | settings-server | android-status | android-screenshot | android-stop | android-pause | android-ocr | android-diagnostics | android-selfcheck | phone-skills | phone-skill-import | phone-skill-action | mcp-server | directories | export | events | follow | prompt | cancel | create | select-model | approval | answer | reject-question | save-provider | forget-token | save-subagents | select-preset | session-preset | subagent-prompt | subagent-stop"})
     except SetupNeeded as error:
-        emit({"ok": False, "connected": False, "setup": True, "error": str(error), "sessions": [], "events": [], "mood": "idle"})
+        emit({"ok": False, "connected": False, "setup": True, "canStartLocal": can_start_local(), "error": str(error), "sessions": [], "events": [], "mood": "idle"})
     except (HTTPError, URLError, TimeoutError, ConnectionError, OSError) as error:
         reason = getattr(error, "reason", None) or getattr(error, "code", None) or "连接失败"
-        emit({"ok": False, "connected": False, "error": "无法连接 DSH：%s" % reason, "sessions": [], "events": [], "mood": "idle"})
+        emit({"ok": False, "connected": False, "canStartLocal": can_start_local(), "error": "无法连接 DSH：%s" % reason, "sessions": [], "events": [], "mood": "idle"})
     except Exception as error:
-        emit({"ok": False, "connected": False, "error": short(str(error), 240), "sessions": [], "events": [], "mood": "idle"})
+        emit({"ok": False, "connected": False, "canStartLocal": can_start_local(), "error": short(str(error), 240), "sessions": [], "events": [], "mood": "idle"})
 
 
 if __name__ == "__main__":
