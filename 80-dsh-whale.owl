@@ -1,88 +1,519 @@
 face "dsh-whale" {
-  meta { owl: 30; description: "DSH Go 鲸娘像素工作台：连接真实 DeepSeek Harness 会话，显示工具事件、任务清单与工作状态" }
+  meta { owl: 30; description: "DSH Go 鲸娘 ASCII 工作台：真实对话、Android/桌面控制、API 与子代理设置" }
   page: -3
-  requires { pacman: ["python"] }
-  fps: modes.saver ? 8 : 20
+  requires { pacman: ["python", "openssl"] }
+  fps: reaction != "" ? 24 : modes.saver ? 5 : keyboardOpen ? 2 : 12
   padding: 0
-  background: color0
+  background: linear(0, 0, 0, 1, [#07111F, #06101C, #020810])
 
   state selected = "" persist
   state showSessions = false
+  state chooseDirectory = false
+  state directoryPath = ""
+  state showHidden = false
+  state showModels = false
+  state showExport = false
   state showSetup = false
+  state view = "chat"
+  state settingsTab = "runtime"
+  state backendQuery = ""
+  state backendSelected = "dsh" persist
+  state backendModel = ""
+  state showAllBackends = false
+  state oarLaunchRequest = 0
+  state oarLaunchRuntime = ""
   state draft = ""
+  state appQuery = ""
+  state desktopCommand = "btop" persist
+  state providerRoute = "my-gateway"
+  state providerName = "My Gateway"
+  state providerUrl = ""
+  state providerApi = "openai-completions"
+  state providerModel = ""
+  state providerKey = "MY_GATEWAY_API_KEY"
+  state providerContext = "128000"
+  state providerMaxTokens = "8192"
+  state tokenReply = null
+  state subagentDepth = ""
+  state subagentActive = ""
+  state subagentRestrict = null
+  state subagentDraft = ""
+  state activeSubagent = ""
   state reply = null
   state lastTouch = 0
+  state touchAt = -100
+  state touchNow = 0
+  state touchKind = "poke-left"
+  state idleVariant = "idle-look"
+  state idleUntil = 0
+  state nextIdle = 0
+  state celebration = ""
+  state attentionAt = 0
+  state expanded = []
+  state menuKey = ""
+  state answers = {}
+  state customAnswers = {}
+  state alerts = true persist
+  state actionPending = ""
+  state exportFormat = ""
+  state exportSession = ""
+  state toast = ""
+  state androidPreview = false
+  state androidText = ""
+  state androidReplace = true
+  state androidX = "0.5"
+  state androidY = "0.5"
+  state androidJobId = "" persist
+  state androidActionReply = null
+  state androidPairReply = null
+  state androidStopReply = null
+  state androidAuxReply = null
+  state androidOcrText = ""
+  state androidDetail = ""
+  state phoneSkillPath = "/sdcard/Documents/SKILL.md"
+  state phoneSkillReply = null
 
   source now = clock every 1s
   source modes = android.modes
-  source snap = cmd("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py snapshot ${sh(selected)}") every 1s json timeout 15s
-
-  let connected = snap.connected == true
+  source said = android.speech
+  source snap = cmd("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py snapshot ${sh(selected)}") every 2s json timeout 12s
   let activeId = snap.selected.id ?? ""
+  let switching = selected != "" && (snap.requestedId != selected || (snap.selectionMatched == true && activeId != selected))
+  source live = stream("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py events ${sh(activeId)}") json
+  source follow = stream(activeId == "" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server idle" : "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py follow ${sh(activeId)}") json
+  source config = cmd(view == "agents" || (view == "settings" && settingsTab != "runtime") ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings" : "printf '{}'") every 5s json timeout 15s
+  source oarBackends = cmd(view == "settings" && settingsTab == "runtime" ? "node ~/.config/omalauncher/widgets/.dsh-whale/oar/backend.mjs list" : "printf '{}'") every 60s json timeout 30s
+  source oarBackendDetails = cmd(view == "settings" && settingsTab == "runtime" && backendSelected != "" ? "node ~/.config/omalauncher/widgets/.dsh-whale/oar/backend.mjs inspect ${sh(backendSelected)}" : "printf '{}'") every 120s json timeout 45s
+  source oarLaunch = file("~/.cache/dsh-whale/oar-launch.json") json
+  source directories = cmd(chooseDirectory ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py directories ${sh(directoryPath)}" : "printf '{}'") every 60s json timeout 12s
+  source exportResult = cmd(exportFormat == "" || exportSession == "" ? "printf '{}'" : "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py export ${sh(exportSession)} ${sh(exportFormat)}") every 60s json timeout 5m status
+  source credentialPort = stream(view == "settings" || view == "control" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server" : "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py settings-server idle") json
+  source androidState = cmd(view == "control" || androidJobId != "" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-status ${sh(androidJobId)}" : "printf '{}'") every 3s json timeout 5s status
+  source androidFrame = cmd(view == "control" && androidPreview ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-screenshot" : "printf '{}'") every 5s json timeout 7s status
+  source phoneSkills = cmd(view == "control" ? "python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skills" : "printf '{}'") every 15s json timeout 5s status
+  source drawer = android.drawer
+  source battery = android.battery
+  source device = android.device
+  source media = android.media
+  source system = android.system every 15s
+  source monitor = cmd("command -v btop >/dev/null 2>&1 && printf btop || printf top") every 60s
+  source backdrop = cmd("test -s ~/.config/omalauncher/widgets/.dsh-whale/background.png && printf ready || printf fallback") every 30s
+  source agentArtwork = cmd("result=fallback; for layout in flat nested; do ok=1; for role in planner coder researcher reviewer; do for frame in 0 1 2 3 4 5 6 7; do if test $layout = flat; then path=~/.config/omalauncher/widgets/.dsh-whale/agent-frames/$role-$frame.png; else path=~/.config/omalauncher/widgets/.dsh-whale/agent-frames/$role/$frame.png; fi; test -s $path || ok=0; done; done; if test $ok -eq 1; then result=$layout; break; fi; done; printf $result") every 30s
+
+  let ghBlue = #58A6FF
+  let ghGreen = #3FB950
+  let ghText = #E6EDF3
+  let ghMuted = #8B949E
+  let ghCyan = #39C5CF
+  let connected = snap.connected == true
+  let credentialReady = credentialPort.ready == true
+  let android = androidState.out ?? {}
+  let androidAction = android.action ?? {}
+  let androidBusy = androidJobId != "" && (androidAction.state == "awaiting_approval" || androidAction.state == "approved" || androidAction.state == "running")
+  let androidFramePath = androidFrame.out.path ?? ""
+  let phoneSkillData = phoneSkills.out ?? {}
+  let appHits = trim(appQuery) == "" ? (drawer.apps ?? []).filter(a => a.kind == "android" || a.kind == "linux") : rank((drawer.apps ?? []).filter(a => a.kind == "android" || a.kind == "linux"), trim(appQuery))
+  let actionResult = reply == null ? null : parseJson(reply)
   let events = snap.events ?? []
+  let committedMessages = snap.messages ?? []
+  let streamDraft = follow.connected == true && follow.sessionId == activeId ? follow.draft : null
+  let messages = streamDraft == null ? committedMessages : committedMessages + [streamDraft]
   let todos = snap.todos ?? []
-  let mood = connected && snap.mood == "sleeping" && now - lastTouch < 2 ? "waking" : connected ? (snap.mood ?? "idle") : "idle"
+  let pending = connected && !switching && live.sessionId == activeId ? (live.requests ?? []) : []
+  let baseMood = connected && snap.mood == "sleeping" && now - lastTouch < 2 ? "waking" : connected ? (snap.mood ?? "idle") : "idle"
+  let mood = len(pending) > 0 ? "notification" : baseMood
   let tier = snap.tier ?? 0
-  let shortScreen = (tileHeight ?? 900) < 700
+  let keyboardOpen = screenInset >= 120
+  let shortScreen = ((tileHeight ?? 900) - screenInset) < 700
+  let wideScreen = (tileWidth ?? 400) >= 700
+  let compactWidth = (tileWidth ?? 400) < 380
+  let contentMaxWidth = wideScreen ? 1120 : (tileWidth ?? 400)
+  let sidePadding = compactWidth ? 10 : wideScreen ? 24 : 16
+  let reaction = connected && touchNow > 0 && now >= touchNow && now - touchNow < 2.11 && mood != "sleeping" && mood != "waking" && mood != "notification" && mood != "error" ? touchKind : ""
+  let animation = reaction != "" ? reaction : activeId == "" && connected ? "swim" : mood == "idle" && now < idleUntil ? idleVariant : mood == "attention" && celebration != "" && now - attentionAt < 2 ? celebration : mood
+  let lastAssistant = last(messages.filter(m => m.kind == "assistant" && m.text != ""))
   let moodLabel = !connected ? "等待连接" : mood == "thinking" ? "思考中" : mood == "working" ? "正在敲代码" : mood == "juggling" ? "调度子代理" : mood == "notification" ? "等你确认" : mood == "attention" ? "任务完成" : mood == "error" ? "遇到问题" : mood == "sweeping" ? "整理上下文" : mood == "sleeping" ? "休息中" : mood == "waking" ? "醒来啦" : "待命"
-  let moodColor = !connected ? muted : mood == "error" ? red : mood == "notification" ? yellow : mood == "attention" ? green : mood == "sleeping" ? muted : accent
+  let moodColor = !connected ? ghMuted : mood == "error" ? red : mood == "notification" ? yellow : mood == "attention" ? ghGreen : mood == "sleeping" ? ghMuted : ghBlue
 
   let frameRoot = "~/.config/omalauncher/widgets/.dsh-whale/frames"
+  let agentFrameRoot = "~/.config/omalauncher/widgets/.dsh-whale/agent-frames"
+  let backgroundPath = "~/.config/omalauncher/widgets/.dsh-whale/background.png"
   let pixelFont = "~/.config/omalauncher/widgets/.dsh-whale/zpix.ttf"
-  let pixelPanel = alpha(mix(background, color0, 0.58), 0.96)
-  let pixelPanelAlt = alpha(mix(background, blue, 0.09), 0.94)
-  let pixelBorder = mix(accent, color0, 0.38)
+  let pixelPanel = #101B29E8
+  let pixelPanelAlt = #081321F2
+  let pixelBorder = #294156
+  let subagents = snap.subagents ?? []
+  let runningSubagents = len(subagents.filter(s => s.running == true))
+  let providerProfiles = config.providers ?? []
+  let oarItems = oarBackends.runtimes ?? []
+  let oarFiltered = oarItems.filter(b => (showAllBackends || b.installed) && (backendQuery == "" || contains(lower(b.name + " " + b.id), lower(trim(backendQuery)))))
+  let oarDetail = oarBackendDetails.runtime ?? {}
+  let oarHost = oarBackends.host ?? {}
+  let oarLaunchMatches = oarLaunchRuntime != "" && oarLaunch.runtime == oarLaunchRuntime && oarLaunch.request == oarLaunchRequest
+  let oarLaunchOpening = oarLaunchRuntime != "" && oarLaunchRequest > 0 && (!oarLaunchMatches || oarLaunch.phase == "starting")
+  let memoryAgents = clamp(floor((system.memory.total ?? 4294967296) / 2147483648), 1, 8)
+  let cpuAgents = clamp(floor((system.cpu.cores ?? 4) / 2), 1, 8)
+  let recommendedAgents = max(1, min(min(memoryAgents, cpuAgents), modes.saver ? 2 : 8))
+  let memoryTotal = round((system.memory.total ?? 0) / 1073741824)
+  let memoryAvailable = round((system.memory.available ?? 0) / 1073741824)
+  let depthInput = subagentDepth == "" ? "${config.subagent.maxDepth ?? 1}" : subagentDepth
+  let activeInput = subagentActive == "" ? "${config.subagent.maxActiveSubagents ?? 8}" : subagentActive
+  let restrictAgents = subagentRestrict == null ? config.subagentModelSelection.enabled == true : subagentRestrict
 
-  let spec = mood == "thinking" ? {id: "thinking", w: 55, h: 60, total: 3400, frames: [0, 1, 2, 3, 4, 5, 6, 7, 8, 6, 9, 10, 11, 12, 13, 14, 15]} :
-    mood == "working" && tier >= 3 ? {id: "building", w: 63, h: 59, total: 2520, frames: range(24)} :
-    mood == "working" && tier == 2 ? {id: "music", w: 55, h: 50, total: 1200, frames: range(8)} :
-    mood == "working" ? {id: "typing", w: 53, h: 57, total: 2340, frames: range(14)} :
-    mood == "juggling" && tier >= 2 ? {id: "conducting", w: 68, h: 60, total: 1800, frames: range(12)} :
-    mood == "juggling" ? {id: "music", w: 55, h: 50, total: 1200, frames: range(8)} :
-    mood == "attention" ? {id: "happy", w: 59, h: 55, total: 1520, frames: range(11)} :
-    mood == "notification" ? {id: "notification", w: 52, h: 52, total: 880, frames: [0, 1, 2, 3, 4, 1, 5, 6]} :
-    mood == "error" ? {id: "error", w: 57, h: 57, total: 1480, frames: range(10)} :
-    mood == "sweeping" ? {id: "compacting", w: 66, h: 59, total: 1740, frames: range(10)} :
-    mood == "sleeping" ? {id: "sleeping", w: 51, h: 57, total: 1980, frames: range(6)} :
-    mood == "waking" ? {id: "waking", w: 55, h: 50, total: 1880, frames: range(10)} :
-    {id: "idle", w: 52, h: 49, total: 5280, frames: [0, 1, 2, 3, 4, 5, 6, 7, 0, 8, 9, 10, 11, 12, 6, 7, 0, 7, 6, 7, 0]}
+  let spec = animation == "thinking" ? {id: "thinking", w: 55, h: 60, x: 12, y: 1, total: 3400, frames: [{i: 0, ms: 220}, {i: 1, ms: 220}, {i: 2, ms: 260}, {i: 3, ms: 260}, {i: 4, ms: 260}, {i: 5, ms: 300}, {i: 6, ms: 170}, {i: 7, ms: 170}, {i: 8, ms: 170}, {i: 6, ms: 170}, {i: 9, ms: 170}, {i: 10, ms: 170}, {i: 11, ms: 90}, {i: 12, ms: 110}, {i: 13, ms: 200}, {i: 14, ms: 200}, {i: 15, ms: 260}]} :
+    animation == "building" || (animation == "working" && tier >= 3) ? {id: "building", w: 63, h: 59, x: 0, y: 2, total: 2520, frames: [{i: 0, ms: 130}, {i: 1, ms: 100}, {i: 2, ms: 80}, {i: 3, ms: 90}, {i: 4, ms: 100}, {i: 5, ms: 120}, {i: 6, ms: 90}, {i: 7, ms: 130}, {i: 8, ms: 130}, {i: 9, ms: 100}, {i: 10, ms: 80}, {i: 11, ms: 90}, {i: 12, ms: 100}, {i: 13, ms: 120}, {i: 14, ms: 90}, {i: 15, ms: 130}, {i: 16, ms: 130}, {i: 17, ms: 100}, {i: 18, ms: 80}, {i: 19, ms: 90}, {i: 20, ms: 100}, {i: 21, ms: 120}, {i: 22, ms: 90}, {i: 23, ms: 130}]} :
+    animation == "music" || (animation == "working" && tier == 2) || (animation == "juggling" && tier < 2) ? {id: "music", w: 55, h: 50, x: 8, y: 11, total: 1200, frames: [{i: 0, ms: 150}, {i: 1, ms: 150}, {i: 2, ms: 150}, {i: 3, ms: 150}, {i: 4, ms: 150}, {i: 5, ms: 150}, {i: 6, ms: 150}, {i: 7, ms: 150}]} :
+    animation == "typing" || animation == "working" ? {id: "typing", w: 53, h: 57, x: 10, y: 4, total: 2340, frames: [{i: 0, ms: 150}, {i: 1, ms: 170}, {i: 2, ms: 150}, {i: 3, ms: 170}, {i: 4, ms: 150}, {i: 5, ms: 170}, {i: 6, ms: 210}, {i: 7, ms: 150}, {i: 8, ms: 170}, {i: 9, ms: 150}, {i: 10, ms: 170}, {i: 11, ms: 150}, {i: 12, ms: 170}, {i: 13, ms: 210}]} :
+    animation == "conducting" || animation == "juggling" ? {id: "conducting", w: 68, h: 60, x: 0, y: 1, total: 1800, frames: [{i: 0, ms: 150}, {i: 1, ms: 150}, {i: 2, ms: 150}, {i: 3, ms: 150}, {i: 4, ms: 150}, {i: 5, ms: 150}, {i: 6, ms: 150}, {i: 7, ms: 150}, {i: 8, ms: 150}, {i: 9, ms: 150}, {i: 10, ms: 150}, {i: 11, ms: 150}]} :
+    animation == "smile-hearts" ? {id: "smile-hearts", w: 57, h: 50, x: 7, y: 11, total: 1600, frames: range(16).map(i => {i: i, ms: 100})} :
+    animation == "thumbs-up" ? {id: "thumbs-up", w: 55, h: 50, x: 9, y: 11, total: 1970, frames: [{i: 0, ms: 160}, {i: 1, ms: 120}, {i: 2, ms: 90}, {i: 3, ms: 80}, {i: 4, ms: 80}, {i: 5, ms: 100}, {i: 6, ms: 110}, {i: 7, ms: 110}, {i: 8, ms: 90}, {i: 9, ms: 110}, {i: 9, ms: 320}, {i: 10, ms: 100}, {i: 11, ms: 100}, {i: 12, ms: 400}]} :
+    animation == "attention" || animation == "happy" ? {id: "happy", w: 59, h: 55, x: 5, y: 6, total: 1520, frames: [{i: 0, ms: 200}, {i: 1, ms: 90}, {i: 2, ms: 90}, {i: 3, ms: 100}, {i: 4, ms: 100}, {i: 5, ms: 100}, {i: 6, ms: 100}, {i: 7, ms: 110}, {i: 8, ms: 110}, {i: 9, ms: 120}, {i: 10, ms: 400}]} :
+    animation == "notification" ? {id: "notification", w: 52, h: 52, x: 12, y: 8, total: 880, frames: [{i: 0, ms: 110}, {i: 1, ms: 110}, {i: 2, ms: 110}, {i: 3, ms: 110}, {i: 4, ms: 110}, {i: 1, ms: 110}, {i: 5, ms: 110}, {i: 6, ms: 110}]} :
+    animation == "error" ? {id: "error", w: 57, h: 57, x: 7, y: 3, total: 1480, frames: [{i: 0, ms: 90}, {i: 1, ms: 80}, {i: 2, ms: 80}, {i: 3, ms: 80}, {i: 4, ms: 90}, {i: 5, ms: 200}, {i: 6, ms: 200}, {i: 7, ms: 160}, {i: 8, ms: 200}, {i: 9, ms: 300}]} :
+    animation == "sweeping" ? {id: "compacting", w: 66, h: 59, x: 1, y: 2, total: 1740, frames: [{i: 0, ms: 300}, {i: 1, ms: 130}, {i: 2, ms: 130}, {i: 3, ms: 130}, {i: 4, ms: 130}, {i: 5, ms: 200}, {i: 6, ms: 100}, {i: 7, ms: 160}, {i: 8, ms: 220}, {i: 9, ms: 240}]} :
+    animation == "sleeping" ? {id: "sleeping", w: 51, h: 57, x: 12, y: 4, total: 1980, frames: range(6).map(i => {i: i, ms: 330})} :
+    animation == "waking" ? {id: "waking", w: 55, h: 50, x: 9, y: 11, total: 1880, loop: false, frames: [{i: 0, ms: 420}, {i: 1, ms: 110}, {i: 2, ms: 120}, {i: 3, ms: 100}, {i: 4, ms: 100}, {i: 5, ms: 110}, {i: 6, ms: 200}, {i: 7, ms: 70}, {i: 8, ms: 80}, {i: 7, ms: 70}, {i: 9, ms: 500}]} :
+    animation == "idle-look" ? {id: "idle-look", w: 51, h: 51, x: 13, y: 10, total: 3290, frames: [{i: 0, ms: 500}, {i: 1, ms: 420}, {i: 2, ms: 70}, {i: 3, ms: 80}, {i: 2, ms: 70}, {i: 4, ms: 380}, {i: 5, ms: 420}, {i: 6, ms: 110}, {i: 7, ms: 420}, {i: 8, ms: 140}, {i: 9, ms: 140}, {i: 8, ms: 140}, {i: 0, ms: 400}]} :
+    animation == "idle-spout" ? {id: "idle-spout", w: 52, h: 57, x: 12, y: 4, total: 2470, frames: [{i: 0, ms: 450}, {i: 1, ms: 260}, {i: 2, ms: 110}, {i: 3, ms: 110}, {i: 4, ms: 130}, {i: 5, ms: 150}, {i: 6, ms: 170}, {i: 7, ms: 170}, {i: 8, ms: 170}, {i: 9, ms: 350}, {i: 0, ms: 400}]} :
+    animation == "swim" ? {id: "swim", w: 66, h: 55, x: 2, y: 11, total: 1200, frames: range(8).map(i => {i: i, ms: 150})} :
+    animation == "poke-left" || animation == "poke-right" ? {id: animation, w: 51, h: 52, x: 12, y: 8, total: 2110, loop: false, frames: [{i: 0, ms: 300}, {i: 1, ms: 110}, {i: 2, ms: 90}, {i: 3, ms: 90}, {i: 4, ms: 200}, {i: 5, ms: 140}, {i: 6, ms: 140}, {i: 7, ms: 240}, {i: 8, ms: 200}, {i: 9, ms: 200}, {i: 0, ms: 400}]} :
+    animation == "tickle" ? {id: "tickle", w: 62, h: 57, x: 2, y: 4, total: 1680, loop: false, frames: [{i: 0, ms: 90}, {i: 1, ms: 90}, {i: 2, ms: 90}, {i: 3, ms: 90}, {i: 4, ms: 90}, {i: 5, ms: 90}, {i: 6, ms: 90}, {i: 7, ms: 90}, {i: 8, ms: 90}, {i: 9, ms: 90}, {i: 10, ms: 90}, {i: 11, ms: 90}, {i: 12, ms: 200}, {i: 13, ms: 400}]} :
+    {id: "idle", w: 52, h: 49, x: 12, y: 12, total: 5280, frames: [{i: 0, ms: 700}, {i: 1, ms: 280}, {i: 2, ms: 280}, {i: 3, ms: 240}, {i: 4, ms: 360}, {i: 5, ms: 60}, {i: 6, ms: 90}, {i: 7, ms: 60}, {i: 0, ms: 650}, {i: 8, ms: 280}, {i: 9, ms: 280}, {i: 10, ms: 240}, {i: 11, ms: 420}, {i: 12, ms: 60}, {i: 6, ms: 80}, {i: 7, ms: 60}, {i: 0, ms: 140}, {i: 7, ms: 60}, {i: 6, ms: 80}, {i: 7, ms: 60}, {i: 0, ms: 800}]}
 
   on reply {
-    if value.ok && value.value.sessionId != null {
-      selected = value.value.sessionId
+    let result = parseJson(value)
+    actionPending = ""
+    if result.ok && result.value.sessionId != null {
+      selected = result.value.sessionId
       showSessions = false
+      chooseDirectory = false
+      showModels = false
+      showExport = false
+      view = "chat"
+    } else if !result.ok {
+      toast = result.error ?? "操作失败"
+    }
+    if result.ok && result.value.revision != null {
+      toast = "设置已保存到 DSH"
+    }
+    if result.ok && result.value.selected.model != null {
+      toast = "已切换为 ${result.value.selected.provider} / ${result.value.selected.model}"
+    }
+  }
+
+  on follow {
+    if value.sessionId == activeId && value.refresh == true { refresh() }
+  }
+
+  on exportResult {
+    if exportFormat != "" {
+      exportFormat = ""
+      exportSession = ""
+      if value.ok && value.out.ok && value.out.value.path != null {
+        toast = "已导出到 Android Download"
+        run("omalauncher share ${sh(value.out.value.path)}")
+      } else {
+        toast = value.out.error ?? value.err ?? "导出失败"
+      }
+    }
+  }
+
+  on view {
+    if value == "agents" {
+      subagentDepth = ""
+      subagentActive = ""
+      subagentRestrict = null
+      activeSubagent = ""
+    }
+  }
+
+  on tokenReply {
+    if value != null {
+      if value.ok {
+        toast = "令牌已加密保存到 DSH 凭据库"
+        haptic("light")
+      } else {
+        toast = value.out.error ?? value.err ?? value.error ?? "令牌保存失败"
+      }
+    }
+  }
+
+  on androidActionReply {
+    if value != null {
+      if value.ok && value.out.ok {
+        androidJobId = value.out.value.requestId
+        toast = "请求已发送：请到原生 APK 允许一次；不要重复提交"
+        haptic("medium")
+      } else {
+        toast = value.out.error ?? value.err ?? "手机操作提交失败"
+      }
+    }
+  }
+
+  on androidPairReply {
+    if value != null {
+      if value.ok && value.out.ok {
+        androidJobId = ""
+        toast = "配对成功；请继续开启无障碍并启动 APK 服务"
+        refresh()
+      } else {
+        toast = value.out.error ?? value.err ?? "配对失败"
+      }
+    }
+  }
+
+  on androidStopReply {
+    if value != null {
+      let result = parseJson(value)
+      androidJobId = ""
+      toast = result.ok ? "控制桥已停止；已完成的操作无法撤销" : result.error
+      refresh()
+    }
+  }
+
+  on androidAuxReply {
+    if value != null {
+      let result = parseJson(value)
+      if result.lines != null {
+        androidOcrText = join(result.lines.map(line => line.text), "\n")
+        androidDetail = ""
+        toast = "本机 OCR 完成；识别结果已脱敏"
+      } else if result.steps != null {
+        androidDetail = toJson(result.steps)
+        androidOcrText = ""
+        toast = result.ok ? "真实自检全部通过" : "自检部分失败；请查看各项 reason"
+      } else if result.recent != null {
+        androidDetail = toJson(result.recent)
+        androidOcrText = ""
+        toast = "诊断记录不含屏幕内容或输入文本"
+      } else {
+        toast = result.ok ? (result.paused == true ? "手机操作已暂停" : result.paused == false ? "手机操作已继续" : "操作完成") : result.error
+      }
+    }
+  }
+
+  on phoneSkillReply {
+    if value != null {
+      let result = parseJson(value)
+      toast = result.ok ? "手机技能设置已更新" : result.error
+      refresh()
+    }
+  }
+
+  on mood {
+    if old != null && value != old {
+      if value == "attention" {
+        attentionAt = now
+        celebration = random(5) == 0 ? (random(2) == 0 ? "smile-hearts" : "thumbs-up") : ""
+        haptic("light")
+        if alerts { notify("大肥鱼 · 任务完成", snap.selected.title ?? "鲸娘已经完成这一轮") }
+      } else if value == "notification" {
+        haptic("medium")
+        if alerts { notify("大肥鱼 · 等你确认", snap.selected.title ?? "有一项操作需要你的处理") }
+      } else if value == "error" {
+        haptic("strong")
+        if alerts { notify("大肥鱼 · 遇到问题", snap.selected.title ?? "这一轮没有顺利完成") }
+      }
+    }
+  }
+
+  on now {
+    if nextIdle == 0 {
+      nextIdle = now + random(45, 301)
+    } else if connected && mood == "idle" && now >= nextIdle && now >= idleUntil {
+      idleVariant = random(2) == 0 ? "idle-look" : "idle-spout"
+      idleUntil = now + (idleVariant == "idle-look" ? 6.58 : 4.94)
+      nextIdle = now + random(45, 301)
+    }
+  }
+
+  on said.final {
+    if trim(value) != "" {
+      draft = trim(draft + " " + value)
+      toast = ""
+      haptic("light")
+    }
+  }
+
+  on said.error {
+    if value != null { toast = "语音输入：${value}" }
+  }
+
+  component DeepSeaBackground() {
+    Canvas {
+      fill: true
+      rect(0, 0, width, height, fill: linear(0, 0, 0, height, [#0A1B2E, #06111F, #02070E]))
+      for i in range(28) {
+        let bx = floor(hash(i, 31) * width / 4) * 4
+        let by = floor(hash(i, 47) * height * 0.78 / 4) * 4
+        text(i % 5 == 0 ? "o" : i % 3 == 0 ? "+" : ".", bx, by, size: i % 5 == 0 ? 11 : 8, font: mono, color: alpha(ghCyan, 0.08 + hash(i, 9) * 0.10))
+      }
+      for i in range(7) {
+        text(i % 2 == 0 ? "~   ~  .  ~     ~  .   ~" : "  ~  .   ~    ~   ~  .", -4 + i * 7, height * 0.50 + i * 31, size: 12, font: mono, color: alpha(ghBlue, 0.055 + i * 0.009))
+      }
+      text("      .-\"\"-.        ~      .-.", width - 178, height * 0.25, size: 10, font: mono, color: alpha(ghBlue, 0.12))
+      text("  ___/  .--. \\___  ~     /   \\", width - 178, height * 0.25 + 15, size: 10, font: mono, color: alpha(ghBlue, 0.12))
+      for i in range(24) {
+        let sx = i * width / 23
+        let sh = 12 + floor(hash(i, 71) * 8) * 4
+        rect(sx - 3, height - sh, max(5, width / 23 + 2), sh, fill: alpha(i % 3 == 0 ? #17334A : #0D2437, 0.78))
+        if i % 4 == 0 {
+          text("Y", sx, height - sh - 10, size: 16, font: mono, color: alpha(ghGreen, 0.16))
+          text(" |", sx, height - sh + 3, size: 12, font: mono, color: alpha(ghGreen, 0.13))
+        }
+      }
+      rect(0, height - 5, width, 5, fill: #02060B)
+    }
+  }
+
+  component ActionButton(text, tone = "secondary", selected = false, compact = false, disabled = false) {
+    let tint = tone == "primary" ? ghBlue : tone == "success" ? ghGreen : tone == "danger" ? red : tone == "warning" ? yellow : tone == "info" ? ghCyan : ghMuted
+    let solid = tone == "primary" || tone == "success" || tone == "danger" || tone == "warning"
+    Box {
+      padding: compact ? [15, 12] : [16, 14]
+      background: disabled ? alpha(pixelPanel, 0.45) : selected ? alpha(tint, 0.25) : solid ? alpha(tint, tone == "danger" ? 0.15 : 0.19) : tone == "ghost" ? transparent : alpha(pixelPanelAlt, 0.94)
+      border: tone == "ghost" && !selected ? 0 : 1
+      borderColor: disabled ? alpha(pixelBorder, 0.55) : selected || solid ? alpha(tint, 0.85) : tone == "ghost" ? transparent : pixelBorder
+      radius: 8 * corners
+      clip: true
+      opacity: disabled ? 0.48 : 1
+      animate background: tween(180ms, "ease")
+      animate opacity: tween(120ms, "ease")
+      Row {
+        align: center
+        justify: center
+        gap: 6
+        if selected { Text { font: mono; text: "›"; fontSize: 12; color: tint } }
+        Text { font: pixelFont; text: text; style: small; bold: selected || solid; color: disabled ? ghMuted : tone == "secondary" || tone == "ghost" ? ghText : tint; align: center; minLines: 1; maxLines: 2 }
+      }
+    }
+  }
+
+  component AgentAvatar(s, size = 84) {
+    let identity = lower("${s.mode ?? ""} ${s.label ?? ""} ${s.model ?? ""}")
+    let role = contains(identity, "review") || contains(identity, "审查") || contains(identity, "审计") || contains(identity, "核对") || contains(identity, "检查") ? "reviewer" : contains(identity, "research") || contains(identity, "search") || contains(identity, "explore") || contains(identity, "研究") || contains(identity, "调研") ? "researcher" : contains(identity, "plan") || contains(identity, "architect") || contains(identity, "orchestrat") || contains(identity, "规划") || contains(identity, "计划") ? "planner" : "coder"
+    let roleColor = role == "reviewer" ? #F0883E : role == "researcher" ? ghCyan : role == "planner" ? #A371F7 : ghBlue
+    let roleMark = role == "reviewer" ? "[check]" : role == "researcher" ? "[scan]" : role == "planner" ? "[map]" : "[code]"
+    let frame = s.running == true ? floor(time * (modes.saver ? 4 : 8)) % 8 : 0
+    Box {
+      width: size
+      height: size
+      radius: 8 * corners
+      clip: true
+      border: 1
+      borderColor: s.running == true ? alpha(roleColor, 0.72) : pixelBorder
+      background: #07111D
+      Canvas {
+        fill: true
+        for y in range(6, floor(size), 8) { rect(0, y, size, 1, fill: alpha(roleColor, 0.035)) }
+        text("  .--.", size / 2, size * 0.28, size: 11, align: center, font: mono, color: alpha(roleColor, 0.55))
+        text(" / o o\\", size / 2, size * 0.41, size: 11, align: center, font: mono, color: alpha(roleColor, 0.55))
+        text(" | __ |", size / 2, size * 0.54, size: 11, align: center, font: mono, color: alpha(roleColor, 0.55))
+        if agentArtwork == "flat" || agentArtwork == "nested" { image(agentArtwork == "flat" ? "${agentFrameRoot}/${role}-${frame}.png" : "${agentFrameRoot}/${role}/${frame}.png", 5, 3, size - 10, size - 18) }
+        text(roleMark, 6, size - 7, size: 8, font: mono, color: s.running == true ? roleColor : ghMuted)
+        if s.running == true { rect(size - 10, 6, 4, 4, fill: roleColor) }
+      }
+    }
+  }
+
+  component AgentCrew(compact = false) {
+    Column {
+      fill: width
+      gap: 7
+      padding: [10, 11]
+      background: alpha(pixelPanelAlt, 0.94)
+      border: 1
+      borderColor: runningSubagents > 0 ? alpha(ghBlue, 0.58) : pixelBorder
+      radius: 8 * corners
+      Row {
+        fill: width
+        align: center
+        Text { font: mono; text: "CREW // 真实子代理"; fontSize: 10; color: ghMuted; weight: 1 }
+        Text { font: mono; text: "${runningSubagents}/${len(subagents)} RUNNING"; fontSize: 9; color: runningSubagents > 0 ? ghGreen : ghMuted }
+      }
+      if len(subagents) == 0 {
+        Text { font: pixelFont; text: "当前会话没有子代理；只有 DSH 返回的真实子会话才会出现在这里。"; style: small; color: ghMuted; maxLines: 2 }
+      } else {
+        Row {
+          fill: width
+          scroll: true
+          gap: 8
+          for s in subagents.take(8) key s.id {
+            Column {
+              width: compact ? 148 : 166
+              gap: 5
+              padding: 8
+              background: alpha(pixelPanel, 0.9)
+              border: 1
+              borderColor: activeSubagent == s.id ? ghBlue : pixelBorder
+              radius: 8 * corners
+              onTap: { activeSubagent = activeSubagent == s.id ? "" : s.id; haptic("light") }
+              Row {
+                gap: 8
+                align: center
+                AgentAvatar { s: s; size: compact ? 62 : 72 }
+                Column {
+                  weight: 1
+                  gap: 3
+                  Text { font: pixelFont; text: s.label; style: small; bold: true; color: ghText; maxLines: 2 }
+                  Text { font: mono; text: s.running ? "RUNNING" : "IDLE / DONE"; fontSize: 8; color: s.running ? ghGreen : ghMuted }
+                }
+              }
+              Text { font: mono; text: "${s.mode} · ${s.model}"; fontSize: 8; color: ghMuted; maxLines: 2 }
+            }
+          }
+        }
+      }
     }
   }
 
   component Whale() {
     Canvas {
       fill: true
-      onTap: lastTouch = now
+      onTap: {
+        lastTouch = now
+        touchAt = time
+        touchNow = now
+        touchKind = x < ((tileWidth ?? 400) - 32) / 2 ? "poke-left" : "poke-right"
+        haptic("light")
+      }
+      onLongPress: {
+        lastTouch = now
+        touchAt = time
+        touchNow = now
+        touchKind = "tickle"
+        haptic("strong")
+      }
       let p = clamp(floor(min((width - 24) / 69, (height - 24) / 66)), 2, 6)
+      let ox = (width - 69 * p) / 2
+      let oy = (height - 66 * p) / 2
       let fw = spec.w * p
       let fh = spec.h * p
-      let frame = floor((time * 1000 % spec.total) / (spec.total / len(spec.frames)))
-      let art = spec.frames[frame]
-      let dx = (width - fw) / 2
-      let dy = (height - fh) / 2 + p * 2
+      let tick = spec.loop == false ? clamp((time - touchAt) * 1000, 0, spec.total - 1) : time * 1000 % spec.total
+      let starts = scan(spec.frames, (sum, f) => sum + f.ms, 0)
+      let frame = max(0, count(starts, start => start <= tick) - 1)
+      let art = spec.frames[frame].i
 
+      rect(0, 0, width, height, fill: #0D1117)
       for y in range(0, floor(height), 4) {
-        rect(0, y, width, 1, fill: alpha(foreground, 0.025))
+        rect(0, y, width, 1, fill: alpha(ghText, 0.018))
       }
-      for x in range(0, floor(width), 32) {
-        rect(x, 0, 1, height, fill: alpha(accent, 0.025))
+      for i in range(6) {
+        text(i % 2 == 0 ? "~  ~  ~  ~  ~  ~  ~  ~  ~  ~" : "  ~  ~  ~  ~  ~  ~  ~  ~  ~", 4, height * 0.58 + i * 14, size: 10, font: mono, color: alpha(i % 2 == 0 ? ghBlue : ghGreen, 0.13 + i * 0.025))
       }
-      for i in range(24) {
+      text("$ dsh --follow", 10, height - 30, size: 9, font: mono, color: alpha(ghGreen, 0.52))
+      text("[session : connected]", 10, height - 15, size: 9, font: mono, color: alpha(ghMuted, 0.55))
+      for i in range(16) {
         let bx = floor(hash(i, 4) * width / 4) * 4
         let by = floor((hash(i, 8) * height - time * (3 + i % 3) + height * 2) % height / 4) * 4
-        rect(bx, by, i % 3 == 0 ? 4 : 2, 2, fill: alpha(cyan, 0.12 + 0.16 * abs(sin(time + i))))
+        text(i % 3 == 0 ? "+" : ".", bx, by, size: 9, font: mono, color: alpha(ghCyan, 0.10 + 0.15 * abs(sin(time + i))))
       }
       for i in range(4) {
-        let y = floor((height * 0.76 + i * 7) / 4) * 4
+        let y = floor((height * 0.82 + i * 7) / 4) * 4
         for k in range(32) {
           let wy = y + floor(sin(time * 1.1 + k * 0.7 + i) * 1.5) * 2
           if (k + i) % 2 == 0 {
-            rect(floor(k * width / 32), wy, ceil(width / 32) + 1, 2, fill: alpha(accent, 0.18 - i * 0.03))
+            rect(floor(k * width / 32), wy, ceil(width / 32) + 1, 1, fill: alpha(ghBlue, 0.16 - i * 0.025))
           }
         }
       }
@@ -90,23 +521,23 @@ face "dsh-whale" {
       rect(8, 8, 2, 24, fill: pixelBorder)
       rect(width - 32, 8, 24, 2, fill: pixelBorder)
       rect(width - 10, 8, 2, 24, fill: pixelBorder)
-      rect(dx + fw * 0.12, dy + fh - p * 2, fw * 0.76, p * 2, fill: alpha(color0, 0.55))
-      image("${frameRoot}/${spec.id}-${art}.png", dx, dy, fw, fh)
+      rect(ox + 18 * p, oy + 60 * p, 35 * p, 2 * p, fill: alpha(#0D1117, 0.55))
+      image("${frameRoot}/${spec.id}-${art}.png", ox + spec.x * p, oy + spec.y * p, fw, fh)
       if mood == "working" || mood == "thinking" {
         for i in range(3) {
-          rect(width / 2 + 44 + i * 10, 20 - floor(abs(sin(time * 2 + i * 0.5)) * 2) * 2, 4, 4, fill: alpha(accent, 0.35 + i * 0.2))
+          rect(width / 2 + 44 + i * 10, 20 - floor(abs(sin(time * 2 + i * 0.5)) * 2) * 2, 4, 4, fill: alpha(ghBlue, 0.35 + i * 0.2))
         }
       }
     }
   }
 
-  component Stat(label, value, tint = foreground) {
+  component Stat(label, value, tint = ghText) {
     Column {
       weight: 1
       gap: 1
       align: center
       Text { font: pixelFont; text: value; style: title; color: tint; maxLines: 1 }
-      Text { font: pixelFont; text: label; style: label; color: muted; align: center }
+      Text { font: pixelFont; text: label; style: label; color: ghMuted; align: center }
     }
   }
 
@@ -114,44 +545,1111 @@ face "dsh-whale" {
     Row {
       gap: 10
       align: top
-      Text { font: pixelFont; text: fmtTime(e.time / 1000, "HH:mm:ss"); style: small; color: muted }
+      Text { font: pixelFont; text: fmtTime(e.time / 1000, "HH:mm:ss"); style: small; color: ghMuted }
       Column {
         weight: 1
         gap: 2
         Row {
           gap: 6
-          Text { font: pixelFont; text: "■"; fontSize: 9; color: e.label == "任务失败" || e.label == "工具失败" ? red : e.label == "等待确认" ? yellow : e.label == "任务完成" ? green : accent }
-          Text { font: pixelFont; text: e.label; style: small; bold: true; color: foreground }
+          Text { font: pixelFont; text: "■"; fontSize: 9; color: e.label == "任务失败" || e.label == "工具失败" ? red : e.label == "等待确认" ? yellow : e.label == "任务完成" ? ghGreen : ghBlue }
+          Text { font: pixelFont; text: e.label; style: small; bold: true; color: ghText }
         }
-        Text { font: pixelFont; text: e.detail; style: small; color: muted; maxLines: 2 }
+        Text { font: pixelFont; text: e.detail; style: small; color: ghMuted; maxLines: 2 }
       }
     }
   }
 
-  Column {
+  component MessageMenu(m) {
+    Popup {
+      visible: menuKey == m.key
+      onDismiss: menuKey = ""
+      Column {
+        width: 240
+        gap: 6
+        padding: 10
+        Text { font: pixelFont; text: m.text; style: small; color: ghMuted; maxLines: 2 }
+        Row {
+          gap: 6
+          Box { onTap: { copy(m.text); menuKey = ""; toast = "已复制到 Android 剪贴板"; haptic("light") }; ActionButton { text: "复制"; compact: true } }
+          Box { onTap: { share(m.text); menuKey = ""; haptic("light") }; ActionButton { text: "分享"; compact: true } }
+        }
+        Box {
+          onTap: {
+            draft = m.kind == "user" ? m.text : "> " + m.text + "\n"
+            menuKey = ""
+            haptic("light")
+          }
+          ActionButton { text: m.kind == "user" ? "编辑后重发" : "引用这条回复" }
+        }
+      }
+    }
+  }
+
+  component MessageRow(m) {
+    let open = contains(expanded, m.key)
+    Box {
+      fill: width
+      MessageMenu { m: m }
+      if m.kind == "user" {
+        Row {
+          fill: width
+          Spacer { weight: 1 }
+          Column {
+            weight: 4
+            padding: [12, 9]
+            background: alpha(ghBlue, 0.17)
+            border: 1
+            borderColor: alpha(ghBlue, 0.42)
+            radius: 12
+            onLongPress: { menuKey = m.key; haptic("medium") }
+            Text { font: pixelFont; text: m.text; style: body; color: ghText }
+            Text { font: pixelFont; text: fmtTime(m.time / 1000, "HH:mm"); style: small; color: ghMuted; align: end }
+          }
+        }
+      } else if m.kind == "assistant" {
+        Column {
+          fill: width
+          gap: 6
+          padding: [2, 4]
+          onLongPress: { if m.text != "" { menuKey = m.key; haptic("medium") } }
+          if m.reasoning != "" {
+            Text { font: pixelFont; text: open ? "▽ 思考过程" : "▷ 思考过程"; style: small; color: ghMuted; onTap: { expanded = open ? expanded.filter(k => k != m.key) : expanded + [m.key]; haptic("light") } }
+            if open { Text { font: pixelFont; text: m.reasoning; style: small; color: ghMuted; padding: [8, 6]; background: pixelPanel } }
+          }
+          if m.text != "" { Text { font: pixelFont; text: m.text; style: body; color: ghText } }
+          if m.interrupted { Text { font: pixelFont; text: "响应已中断"; style: small; color: red } }
+          if m.streaming { Text { font: mono; text: "● session/follow 正在生成…"; fontSize: 10; color: ghGreen } }
+          Row {
+            Text { font: pixelFont; text: fmtTime(m.time / 1000, "HH:mm"); style: small; color: ghMuted; weight: 1 }
+            if lastAssistant != null && m.key == lastAssistant.key {
+              Box { onTap: { copy(m.text); toast = "已复制"; haptic("light") }; ActionButton { text: "复制"; tone: "ghost"; compact: true } }
+              Box { onTap: { share(m.text); haptic("light") }; ActionButton { text: "分享"; tone: "ghost"; compact: true } }
+            }
+          }
+        }
+      } else if m.kind == "tool" {
+        Column {
+          fill: width
+          gap: 4
+          padding: [8, 5]
+          background: pixelPanel
+          radius: 6
+          Row {
+            align: center
+            gap: 7
+            onTap: { expanded = open ? expanded.filter(k => k != m.key) : expanded + [m.key]; haptic("light") }
+            Text { font: pixelFont; text: m.status == "failed" ? "×" : m.status == "done" ? "✓" : m.status == "approval" ? "!" : m.status == "denied" ? "⊘" : "·"; color: m.status == "failed" ? red : m.status == "done" ? ghGreen : m.status == "approval" ? yellow : ghMuted }
+            Text { font: pixelFont; text: m.verb; style: small; bold: true; color: ghText }
+            Text { font: pixelFont; text: m.detail; style: small; color: m.status == "failed" ? red : ghMuted; maxLines: 1; weight: 1 }
+            Text { font: pixelFont; text: open ? "−" : "+"; style: small; color: ghBlue }
+          }
+          if open {
+            Text { font: pixelFont; text: m.name + " · " + m.status; fontSize: 10; color: ghMuted }
+            if m.arguments != "" && m.arguments != "{}" { Text { font: pixelFont; text: m.arguments; fontSize: 10; color: ghCyan; maxLines: 10 } }
+            if m.result != "" { Text { font: pixelFont; text: m.result; fontSize: 10; color: m.status == "failed" ? red : ghMuted; maxLines: 12 } }
+          }
+        }
+      } else {
+        Text { font: pixelFont; text: "■ " + m.text; style: small; color: m.status == "failed" ? red : m.status == "retry" ? yellow : ghMuted; padding: [4, 2] }
+      }
+    }
+  }
+
+  component ApprovalCard(r) {
+    let linked = messages.find(m => m.kind == "tool" && m.callId == r.callId)
+    Column {
+      fill: width
+      gap: 8
+      padding: 14
+      background: pixelPanelAlt
+      border: 2
+      borderColor: yellow
+      radius: 12
+      Row {
+        gap: 8
+        Text { font: pixelFont; text: "!"; style: title; color: yellow }
+        Text { font: pixelFont; text: r.toolName == "bash" || r.toolName == "pwsh" ? "允许运行这条命令？" : "允许使用 ${r.toolName}？"; style: title; color: ghText; weight: 1; maxLines: 2 }
+      }
+      Text { font: pixelFont; text: r.reason; style: small; color: ghMuted; maxLines: 3 }
+      if linked != null && linked.detail != "" { Text { font: pixelFont; text: linked.detail; fontSize: 11; color: ghCyan; padding: 10; background: #0D1117; maxLines: 5 } }
+      if actionPending == r.id {
+        Text { font: pixelFont; text: "正在提交你的选择…"; style: small; color: yellow; align: center }
+      } else {
+        Row {
+          gap: 10
+          Box { weight: 1; onTap: { actionPending = r.id; haptic("medium"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py approval ${sh(activeId)} ${sh(r.id)} rejected") }; ActionButton { text: "拒绝"; tone: "danger" } }
+          Box { weight: 1; onTap: { actionPending = r.id; haptic("medium"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py approval ${sh(activeId)} ${sh(r.id)} allowed-once") }; ActionButton { text: "允许本次"; tone: "success" } }
+        }
+      }
+    }
+  }
+
+  component QuestionCard(r) {
+    let complete = all(r.questions, q => len(get(answers, "${r.id}/${q.id}", [])) > 0 || trim(get(customAnswers, "${r.id}/${q.id}", "")) != "")
+    Column {
+      fill: width
+      gap: 8
+      padding: 14
+      background: pixelPanelAlt
+      border: 2
+      borderColor: ghCyan
+      radius: 12
+      Text { font: pixelFont; text: len(r.questions) > 1 ? "鲸娘有 ${len(r.questions)} 个问题" : "鲸娘想问你一个问题"; style: title; color: ghCyan }
+      for q in r.questions key q.id {
+        let answerKey = "${r.id}/${q.id}"
+        Column {
+          fill: width
+          gap: 5
+          if q.header != "" { Text { font: pixelFont; text: q.header; style: small; color: ghMuted } }
+          Text { font: pixelFont; text: q.question; style: body; color: ghText }
+          if q.detail != "" { Text { font: pixelFont; text: q.detail; style: small; color: ghMuted; maxLines: 5 } }
+          for o in q.options {
+            let picked = contains(get(answers, answerKey, []), o.label)
+            Row {
+              fill: width
+              gap: 8
+              padding: 9
+              background: picked ? alpha(ghBlue, 0.17) : pixelPanel
+              border: 1
+              borderColor: picked ? ghBlue : pixelBorder
+              radius: 8
+              onTap: {
+                let current = get(answers, answerKey, [])
+                answers = set(answers, answerKey, q.multi ? (picked ? current.filter(label => label != o.label) : current + [o.label]) : [o.label])
+                if !q.multi { customAnswers = set(customAnswers, answerKey, "") }
+                haptic("light")
+              }
+              Text { font: pixelFont; text: picked ? "[x]" : "[ ]"; color: picked ? ghBlue : ghMuted }
+              Column {
+                weight: 1
+                Text { font: pixelFont; text: o.label; style: small; color: ghText }
+                if o.description != "" { Text { font: pixelFont; text: o.description; style: small; color: ghMuted } }
+              }
+            }
+          }
+          Input {
+            font: pixelFont
+            text: get(customAnswers, answerKey, "")
+            placeholder: "其他答案…"
+            onChange: customAnswers = set(customAnswers, answerKey, value)
+          }
+        }
+      }
+      if actionPending == r.id {
+        Text { font: pixelFont; text: "正在提交回答…"; style: small; color: ghCyan; align: center }
+      } else {
+        Row {
+          gap: 10
+          Box { weight: 1; onTap: { actionPending = r.id; answers = {}; customAnswers = {}; haptic("medium"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py reject-question ${sh(activeId)} ${sh(r.id)}") }; ActionButton { text: "不回答"; tone: "ghost" } }
+          if complete {
+            Box {
+              weight: 1
+              onTap: {
+                let payload = r.questions.map(q => {id: q.id, selected: get(answers, "${r.id}/${q.id}", []), custom: trim(get(customAnswers, "${r.id}/${q.id}", ""))})
+                actionPending = r.id
+                answers = {}
+                customAnswers = {}
+                haptic("medium")
+                reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py answer ${sh(activeId)} ${sh(r.id)} ${sh(toJson(payload))}")
+              }
+              ActionButton { text: "提交回答"; tone: "primary" }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component DirectoryPicker() {
+    let directoryResponse = directories.requested == directoryPath
+    let ready = directoryResponse && directories.ok == true
+    let directoryError = directoryResponse && directories.ok == false ? directories.error : null
+    let visibleDirectories = (directories.entries ?? []).filter(entry => showHidden || !entry.hidden)
+    Column {
+      weight: 1
+      fill: width
+      gap: 8
+      Row {
+        align: center
+        Text { font: pixelFont; text: "新建会话 · 选择项目目录"; style: title; weight: 1 }
+        Box { onTap: { chooseDirectory = false; haptic("light") }; ActionButton { text: "返回"; tone: "ghost"; compact: true } }
+      }
+      Text { font: pixelFont; text: "目录位于 DSH 主机上；已有会话的目录不会被修改。"; style: small; color: ghMuted }
+      Row {
+        fill: width
+        scroll: true
+        gap: 4
+        for crumb in directories.crumbs ?? [] key crumb.path {
+          Text { font: mono; text: crumb.name + " /"; fontSize: 10; color: ghBlue; padding: 5; onTap: directoryPath = crumb.path }
+        }
+      }
+      if snap.selected.cwd != "" {
+        Text { font: pixelFont; text: "使用当前项目：${snap.selected.cwd}"; style: small; color: ghCyan; maxLines: 2; onTap: directoryPath = snap.selected.cwd }
+      }
+      Text { font: mono; text: ready ? directories.path : directoryError != null ? "目录读取失败，请重试或选择其他目录。" : "正在读取 DSH 主机目录…"; fontSize: 10; color: directoryError != null ? red : ghMuted; maxLines: 2 }
+      Box { onTap: { showHidden = !showHidden; haptic("light") }; ActionButton { text: showHidden ? "隐藏点文件" : "显示隐藏目录"; tone: "ghost"; compact: true } }
+      Column {
+        weight: 1
+        fill: width
+        lazy: true
+        gap: 5
+        if ready && len(visibleDirectories) == 0 { Text { font: pixelFont; text: "没有可见子目录，可直接在这里新建或显示隐藏目录。"; style: small; color: ghMuted; padding: 12 } }
+        if ready {
+          for entry in visibleDirectories key entry.path {
+            Row {
+              fill: width
+              padding: [10, 9]
+              background: pixelPanel
+              border: 1
+              borderColor: pixelBorder
+              onTap: { directoryPath = entry.path; haptic("light") }
+              Text { font: mono; text: entry.hidden ? "[.] " : "[>] "; fontSize: 10; color: entry.hidden ? ghMuted : ghGreen }
+              Text { font: pixelFont; text: entry.name; style: body; color: ghText; weight: 1; maxLines: 1 }
+            }
+          }
+        }
+      }
+      if ready && directories.truncated == true { Text { font: pixelFont; text: "目录较多，DSH 已截断列表；可通过路径导航继续缩小范围。"; style: small; color: yellow } }
+      if directoryError != null {
+        Text { font: pixelFont; text: directoryError; style: small; color: red; maxLines: 3 }
+        Box { onTap: { haptic("light"); refresh() }; ActionButton { text: "重试读取"; tone: "primary"; compact: true } }
+      }
+      Box {
+        onTap: {
+          if ready && directories.path != "" {
+            haptic("light")
+            reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py create ${sh(directories.path)}")
+          }
+        }
+        ActionButton { text: "在这里新建会话"; tone: "success"; disabled: !ready || directories.path == "" }
+      }
+    }
+  }
+
+  component ExportMenu() {
+    Popup {
+      visible: showExport
+      onDismiss: showExport = false
+      Column {
+        width: 270
+        gap: 7
+        padding: 12
+        Text { font: pixelFont; text: "导出完整会话"; style: title }
+        Text { font: pixelFont; text: "Markdown 适合阅读与分享；ZIP 包含子代理后代及附件。"; style: small; color: ghMuted }
+        Box { onTap: { if exportFormat == "" { showExport = false; exportSession = activeId; exportFormat = "markdown"; toast = "正在导出 Markdown…"; haptic("light") } }; ActionButton { text: "Markdown 并分享"; tone: "primary"; disabled: exportFormat != "" } }
+        Box { onTap: { if exportFormat == "" { showExport = false; exportSession = activeId; exportFormat = "zip"; toast = "正在导出 ZIP，较大附件可能需要几分钟…"; haptic("light") } }; ActionButton { text: "ZIP 并分享"; tone: "success"; disabled: exportFormat != "" } }
+      }
+    }
+  }
+
+  component SectionTitle(kicker, title, detail = "") {
+    Column {
+      fill: width
+      gap: 3
+      padding: [4, 2]
+      Text { font: mono; text: kicker; fontSize: 10; color: ghGreen; letterSpacing: 1.2 }
+      Text { font: pixelFont; text: title; style: title; color: ghText }
+      if detail != "" { Text { font: pixelFont; text: detail; style: small; color: ghMuted; maxLines: 3 } }
+    }
+  }
+
+  component PhoneControl() {
+    Column {
+      weight: 1
+      fill: width
+      gap: 9
+      scroll: true
+      SectionTitle { kicker: "~/phone $ accessibility --local"; title: "手机接管"; detail: "Android 11+ 原生无障碍控制，不依赖 ADB。每次操作必须在原生 APK 单独允许，模型不能自行批准。" }
+      Row {
+        fill: width
+        padding: [9, 10]
+        background: pixelPanel
+        border: 1
+        borderColor: android.canControl == true ? ghGreen : pixelBorder
+        Column {
+          weight: 1
+          gap: 4
+          Text { font: mono; text: android.paired == true ? "[pair:ok]" : "[pair:--]"; fontSize: 10; color: android.paired == true ? ghGreen : ghMuted }
+          Text { font: pixelFont; text: android.canControl == true ? "无障碍与回环服务可用" : (android.error ?? "需要安装 APK、配对并开启无障碍"); style: small; color: android.canControl == true ? ghText : ghMuted; maxLines: 3 }
+          Text { font: mono; text: "${android.screen.foreground.package ?? "foreground:--"} · ${android.sdk ?? "API --"}"; fontSize: 9; color: ghCyan; maxLines: 1 }
+          Text { font: mono; text: "OCR:${android.ocr == true ? "ok" : "--"} · overlay:${android.overlay == true ? "ok" : "--"} · shell:${android.shellEnabled == true ? "app" : "off"}"; fontSize: 8; color: ghMuted; maxLines: 1 }
+        }
+        Box { onTap: { haptic("light"); androidApp("mola.whale.controller") }; ActionButton { text: "打开 APK"; tone: "primary"; compact: true } }
+      }
+      if android.liveActivity != null {
+        Row {
+          fill: width
+          align: center
+          padding: [9, 11]
+          background: alpha(pixelPanelAlt, 0.94)
+          border: 1
+          borderColor: android.liveActivity.promotedAllowed == true || android.liveActivity.focusAllowed == true ? ghGreen : pixelBorder
+          radius: 8 * corners
+          onTap: { haptic("light"); androidApp("mola.whale.controller") }
+          Text { font: pixelFont; text: "灵动岛 / 实时活动"; style: small; color: ghText; weight: 1 }
+          Text { font: mono; text: android.liveActivity.enabled != true ? "[off]" : android.liveActivity.promotedAllowed == true ? "[live]" : android.liveActivity.focusAllowed == true ? "[hyperos]" : "[notification]"; fontSize: 9; color: android.liveActivity.enabled == true ? ghGreen : ghMuted }
+        }
+      }
+      if !credentialReady {
+        Text { font: pixelFont; text: credentialPort.error ?? "正在启动配对安全通道…"; style: small; color: ghMuted }
+      } else if android.paired != true {
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "01 // PAIR"; fontSize: 10; color: ghBlue }
+          Text { font: pixelFont; text: "在 APK 启动服务并生成令牌，然后粘贴到这里。令牌只进入本机 HTTPS 中继。"; style: small; color: ghMuted; maxLines: 3 }
+          Input {
+            font: mono
+            password: true
+            clear: true
+            placeholder: "64 位配对令牌，回车配对"
+            onSubmit: androidPairReply = post("https://127.0.0.1:38741/android-pair", {token: trim(value)}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin)
+          }
+        }
+      }
+      if android.paired == true {
+        Row {
+          fill: width
+          gap: 7
+          Box { weight: 1; onTap: { androidPreview = !androidPreview; haptic("light") }; ActionButton { text: androidPreview ? "关闭预览" : "开启预览"; tone: "primary"; selected: androidPreview; compact: true } }
+          Box { weight: 1; onTap: { haptic("light"); refresh() }; ActionButton { text: "刷新状态"; compact: true } }
+        }
+        if androidPreview && !keyboardOpen {
+          Column {
+            fill: width
+            gap: 5
+            padding: 7
+            background: pixelPanelAlt
+            border: 1
+            borderColor: pixelBorder
+            if androidFramePath != "" {
+              Image { src: androidFramePath; fill: width; height: shortScreen ? 190 : 300; fit: contain; label: "手机最近截图" }
+              Text { font: mono; text: "按需截图 · 非实时视频 · 坐标需按屏幕比例填写"; fontSize: 9; color: ghMuted }
+            } else {
+              Text { font: pixelFont; text: androidFrame.out.error ?? "正在获取截图；安全窗口和锁屏可能禁止捕获"; style: small; color: ghMuted; padding: 12 }
+            }
+          }
+        }
+        Row {
+          fill: width
+          gap: 5
+          scroll: true
+          Box { onTap: { haptic("light"); androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-ocr") }; ActionButton { text: "OCR 读屏"; tone: "info"; compact: true } }
+          Box { onTap: { haptic("medium"); androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-pause") }; ActionButton { text: android.paused == true ? "继续" : "暂停"; tone: "warning"; compact: true } }
+          Box { onTap: { if credentialReady { haptic("medium"); androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "handoff", reason: "请在手机上完成手动步骤，完成后到控制 APK 点继续"}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } }; ActionButton { text: "手动接管"; tone: "primary"; compact: true; disabled: !credentialReady } }
+          Box { onTap: { haptic("light"); androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-diagnostics") }; ActionButton { text: "诊断"; compact: true } }
+          Box { onTap: { haptic("light"); androidAuxReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-selfcheck") }; ActionButton { text: "自检"; tone: "success"; compact: true } }
+        }
+        if androidOcrText != "" { Text { font: mono; text: androidOcrText; fontSize: 10; color: ghText; maxLines: 10; padding: 10; background: pixelPanel } }
+        if androidDetail != "" { Text { font: mono; text: androidDetail; fontSize: 9; color: ghMuted; maxLines: 8; padding: 10; background: pixelPanel } }
+        if android.backgroundDisplay == false { Text { font: pixelFont; text: android.backgroundReason ?? "后台虚拟屏需要额外特权授权"; style: small; color: ghMuted; maxLines: 2 } }
+        if len(android.pending ?? []) > 0 {
+          Column {
+            fill: width
+            gap: 5
+            padding: 10
+            background: alpha(yellow, 0.08)
+            border: 1
+            borderColor: yellow
+            Text { font: mono; text: "// ${len(android.pending)} 个请求等待原生确认"; fontSize: 10; color: yellow }
+            Text { font: pixelFont; text: "点「打开 APK」核对目标、坐标或完整文本，再选择允许一次或拒绝。请求 60 秒过期。"; style: small; color: ghText; maxLines: 3 }
+          }
+        }
+        if androidJobId != "" {
+          Row {
+            fill: width
+            padding: [8, 10]
+            background: pixelPanel
+            Text { font: mono; text: "LAST // ${androidAction.state ?? "查询中"}"; fontSize: 10; color: androidAction.state == "succeeded" ? ghGreen : androidAction.state == "failed" || androidAction.state == "unknown" ? red : yellow; weight: 1 }
+            if !androidBusy { Text { font: mono; text: "[clear]"; fontSize: 10; color: ghMuted; onTap: androidJobId = "" } }
+          }
+          if androidAction.error != null { Text { font: pixelFont; text: androidAction.error; style: small; color: red; maxLines: 3 } }
+        }
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "02 // GESTURE"; fontSize: 10; color: ghGreen }
+          Row {
+            fill: width
+            gap: 6
+            Input { font: mono; text: androidX; placeholder: "X 0..1"; weight: 1; onChange: androidX = trim(value) }
+            Input { font: mono; text: androidY; placeholder: "Y 0..1"; weight: 1; onChange: androidY = trim(value) }
+          }
+          Box { onTap: { if credentialReady && !androidBusy { haptic("medium"); androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "tap", x: num(androidX), y: num(androidY)}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } }; ActionButton { text: "请求点按（原生确认）"; tone: "primary"; disabled: !credentialReady || androidBusy } }
+          Row {
+            fill: width
+            gap: 6
+            Box { weight: 1; onTap: { if credentialReady && !androidBusy { haptic("medium"); androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "swipe", x: 0.5, y: 0.75, x2: 0.5, y2: 0.25, durationMs: 400}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } }; ActionButton { text: "上滑"; disabled: !credentialReady || androidBusy } }
+            Box { weight: 1; onTap: { if credentialReady && !androidBusy { haptic("medium"); androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "back"}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } }; ActionButton { text: "返回"; disabled: !credentialReady || androidBusy } }
+            Box { weight: 1; onTap: { if credentialReady && !androidBusy { haptic("medium"); androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "home"}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } }; ActionButton { text: "主页"; disabled: !credentialReady || androidBusy } }
+          }
+        }
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "03 // TEXT"; fontSize: 10; color: ghGreen }
+          Text { font: pixelFont; text: "先在目标应用聚焦输入框。不会自动按回车，也不会使用或覆盖剪贴板。"; style: small; color: ghMuted }
+          Input { font: pixelFont; text: androidText; placeholder: "要输入的完整文本…"; onChange: androidText = value }
+          Row {
+            fill: width
+            Text { font: pixelFont; text: androidReplace ? "替换现有文本" : "追加到现有文本"; style: small; color: ghMuted; weight: 1; onTap: androidReplace = !androidReplace }
+            Text { font: mono; text: androidReplace ? "[replace]" : "[append]"; fontSize: 10; color: ghCyan; onTap: androidReplace = !androidReplace }
+          }
+          Box { onTap: { if credentialReady && !androidBusy && androidText != "" { haptic("medium"); androidActionReply = post("https://127.0.0.1:38741/android-action", {kind: "text", text: androidText, replace: androidReplace}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin) } }; ActionButton { text: "请求输入（原生确认）"; tone: "primary"; disabled: !credentialReady || androidBusy || androidText == "" } }
+        }
+        Column {
+          fill: width
+          gap: 7
+          padding: 10
+          background: pixelPanel
+          Text { font: mono; text: "04 // PHONE SKILLS"; fontSize: 10; color: ghGreen }
+          Text { font: pixelFont; text: phoneSkillData.learning == true ? "自动起草已开启 · 仅保存脱敏动作" : "自动起草已关闭"; style: small; color: ghMuted; onTap: phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action learning ${phoneSkillData.learning == true ? "false" : "true"}") }
+          Input { font: mono; text: phoneSkillPath; placeholder: "/sdcard/Documents/SKILL.md"; onChange: phoneSkillPath = trim(value) }
+          Box { onTap: { haptic("light"); phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-import ${sh(phoneSkillPath)}") }; ActionButton { text: "导入为待确认草稿"; tone: "primary" } }
+          for d in phoneSkillData.drafts ?? [] key d.id {
+            Column {
+              fill: width
+              gap: 5
+              padding: 8
+              background: pixelPanelAlt
+              Text { font: mono; text: "${d.name} · ${d.source}"; fontSize: 10; color: yellow }
+              Text { font: mono; text: d.document ?? toJson(d.steps); fontSize: 9; color: ghMuted; maxLines: 5 }
+              Row {
+                gap: 7
+                Box { weight: 1; onTap: { haptic("light"); phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action accept ${sh(d.id)}") }; ActionButton { text: "收下"; tone: "success"; compact: true } }
+                Box { weight: 1; onTap: { haptic("light"); phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action discard ${sh(d.id)}") }; ActionButton { text: "不要"; tone: "ghost"; compact: true } }
+              }
+            }
+          }
+          for s in phoneSkillData.skills ?? [] key s.name {
+            Row {
+              fill: width
+              align: center
+              padding: [7, 4]
+              Column {
+                weight: 1
+                Text { font: mono; text: "${s.name} · ${s.state}"; fontSize: 10; color: s.state == "suspended" ? ghMuted : ghGreen }
+                Text { font: pixelFont; text: "${s.uses} 次 · ${s.executable ? "可回放" : "文档参考"}"; style: small; color: ghMuted }
+              }
+              Text { font: mono; text: s.state == "suspended" ? "[enable]" : "[disable]"; fontSize: 10; color: ghBlue; onTap: phoneSkillReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py phone-skill-action ${s.state == "suspended" ? "enable" : "disable"} ${sh(s.name)}") }
+            }
+          }
+        }
+      }
+    }
+    Box {
+      onTap: { haptic("strong"); androidStopReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-stop") }
+      ActionButton { text: "紧急停止手机控制"; tone: "danger" }
+    }
+  }
+
+  component AndroidApps() {
+    Column {
+      weight: 1
+      fill: width
+      gap: 9
+      SectionTitle { kicker: "~/android $ apps --launch"; title: "Android 软件"; detail: "搜索并启动手机或 Linux 应用。实际打开由 Omalauncher 执行。" }
+      Row {
+        fill: width
+        gap: 6
+        padding: [8, 10]
+        background: pixelPanel
+        border: 1
+        borderColor: pixelBorder
+        Text { font: mono; text: "DEVICE"; fontSize: 9; color: ghMuted; weight: 1 }
+        Text { font: pixelFont; text: "${device.model ?? "Android"} · 电量 ${battery.level ?? "?"}%"; style: small; color: ghText }
+      }
+      Grid {
+        columns: wideScreen ? 4 : 2
+        gap: 7
+        Box { onTap: { haptic("light"); settings("wifi") }; ActionButton { text: "Wi-Fi"; tone: "primary"; compact: true } }
+        Box { onTap: { haptic("light"); settings("bluetooth") }; ActionButton { text: "蓝牙"; tone: "primary"; compact: true } }
+        Box { onTap: { haptic("light"); settings("display") }; ActionButton { text: "显示"; tone: "primary"; compact: true } }
+        Box { onTap: { haptic("light"); settings("sound") }; ActionButton { text: "声音"; tone: "primary"; compact: true } }
+      }
+      Row {
+        fill: width
+        gap: 6
+        padding: [7, 10]
+        background: pixelPanel
+        border: 1
+        borderColor: pixelBorder
+        Column {
+          weight: 1
+          Text { font: pixelFont; text: media.available ? (media.title == "" ? "当前没有播放" : media.title) : "媒体控制需要通知权限"; style: small; color: ghText; maxLines: 1 }
+          Text { font: pixelFont; text: media.artist ?? "ANDROID MEDIA"; style: small; color: ghMuted; maxLines: 1 }
+        }
+        Box { onTap: { haptic("light"); media("previous") }; ActionButton { text: "|◀"; tone: "ghost"; compact: true } }
+        Box { onTap: { haptic("light"); media("toggle") }; ActionButton { text: media.playing ? "||" : "▶"; tone: "success"; compact: true } }
+        Box { onTap: { haptic("light"); media("next") }; ActionButton { text: "▶|"; tone: "ghost"; compact: true } }
+      }
+      Input { font: pixelFont; text: appQuery; placeholder: "输入名称搜索应用…"; underline: false; background: pixelPanel; onChange: appQuery = value }
+      Column {
+        weight: 1
+        fill: width
+        lazy: true
+        gap: 5
+        if len(appHits) == 0 { Text { font: pixelFont; text: "没有匹配的 Android / Linux 应用"; color: ghMuted; padding: 18; align: center } }
+        for a in appHits.take(100) key a.key {
+          Row {
+            fill: width
+            gap: 11
+            padding: [8, 10]
+            background: pixelPanel
+            border: 1
+            borderColor: pixelBorder
+            align: center
+            onTap: { open(a.key); haptic("light") }
+            Image { src: a.icon; size: 30; label: a.label }
+            Column {
+              weight: 1
+              gap: 1
+              Text { font: pixelFont; text: a.name; style: body; color: ghText; maxLines: 1 }
+              Text { font: mono; text: a.kind == "android" ? (a.profile == null ? "ANDROID" : "ANDROID / ${a.profile}") : "LINUX / DESKTOP"; fontSize: 9; color: a.kind == "android" ? ghGreen : ghBlue }
+            }
+            Text { font: mono; text: "run >"; fontSize: 11; color: ghBlue }
+          }
+        }
+      }
+    }
+  }
+
+  component DesktopControls() {
+    Column {
+      weight: 1
+      fill: width
+      gap: 10
+      scroll: true
+      SectionTitle { kicker: "~/desktop $ control --local"; title: "桌面控制"; detail: "控制这台 Android 设备里的 Linux 环境：终端、文件和图形窗口；远程 DSH 主机能力见下方。" }
+      Grid {
+        columns: wideScreen ? 3 : 2
+        gap: 7
+        Box { onTap: { haptic("light"); terminal("", "DSH // TERMINAL") }; ActionButton { text: "交互终端"; tone: "success" } }
+        Box { onTap: { haptic("light"); terminal(monitor == "btop" ? "btop" : "top", "DSH // SYSTEM") }; ActionButton { text: "系统监控"; tone: "primary" } }
+        Box { onTap: { haptic("light"); run("omarchy-files /root") }; ActionButton { text: "文件管理" } }
+        Box { onTap: { haptic("light"); run("omarchy-files /sdcard/Documents") }; ActionButton { text: "桌面文件" } }
+        Box { onTap: { haptic("light"); run("omarchy-edit /root/.dsh/profiles/web/cordis.patch.yml") }; ActionButton { text: "DSH 配置" } }
+        Box { onTap: { haptic("light"); launcher("style") }; ActionButton { text: "外观设置" } }
+      }
+      Column {
+        fill: width
+        gap: 7
+        padding: 12
+        background: pixelPanel
+        border: 1
+        borderColor: pixelBorder
+        Text { font: mono; text: "$ exec --terminal"; fontSize: 11; color: ghGreen }
+        Text { font: pixelFont; text: "自定义桌面命令"; style: body; color: ghText }
+        Input { font: mono; text: desktopCommand; placeholder: "例如 btop 或 htop"; underline: false; background: #0D1117; onChange: desktopCommand = value }
+        Box { onTap: { if trim(desktopCommand) != "" { terminal(trim(desktopCommand), "DSH // COMMAND"); haptic("light") } }; ActionButton { text: "在终端运行"; tone: "success"; disabled: trim(desktopCommand) == "" } }
+      }
+      Column {
+        fill: width
+        gap: 7
+        padding: 12
+        background: pixelPanel
+        border: 1
+        borderColor: pixelBorder
+        Text { font: mono; text: "DSH COMPUTER USE"; fontSize: 10; color: ghBlue }
+        Text { font: pixelFont; text: "远程点击、输入和截图"; style: body; color: ghText }
+        Text { font: pixelFont; text: "DSH CUA 仅支持 macOS 桌面主机，当前 Linux 不提供直接点击 RPC。连接 Mac 后，可通过 PTC 会话让鲸娘操作桌面。"; style: small; color: ghMuted }
+        if activeId != "" && !switching { Box { onTap: { draft = "请检查当前 DSH 主机可用的 Computer Use / PTC 桌面控制能力；若是 macOS，列出可操作应用，若是 Linux 请明确说明限制，不要假设有点击权限。"; view = "chat"; haptic("light") }; ActionButton { text: "让鲸娘检查桌面能力"; tone: "primary" } } }
+      }
+    }
+  }
+
+  component BackendCard(b) {
+    Column {
+      fill: width
+      gap: 7
+      padding: 11
+      background: backendSelected == b.id ? alpha(ghBlue, 0.10) : pixelPanel
+      border: backendSelected == b.id ? 2 : 1
+      borderColor: b.id == "dsh" && connected ? ghGreen : backendSelected == b.id ? ghBlue : pixelBorder
+      Row {
+        fill: width
+        align: center
+        gap: 8
+        onTap: { backendSelected = b.id; backendModel = ""; haptic("light") }
+        Text { font: mono; text: b.installed ? "[ok]" : "[--]"; fontSize: 10; color: b.installed ? ghGreen : ghMuted }
+        Column {
+          weight: 1
+          gap: 2
+          Text { font: pixelFont; text: b.name; style: body; color: ghText; maxLines: 1 }
+          Text { font: mono; text: b.installed ? "${b.id} · ${b.version == "" ? b.via : b.version}" : "${b.id} · ${b.status}"; fontSize: 9; color: ghMuted; maxLines: 1 }
+        }
+        Text { font: pixelFont; text: b.id == "dsh" && connected ? "当前对话" : backendSelected == b.id ? "收起" : "配置"; style: small; color: b.id == "dsh" && connected ? ghGreen : ghBlue }
+      }
+      if backendSelected == b.id {
+        if b.platformReady == false { Text { font: pixelFont; text: "OAR 未验证当前 OS；本机 CLI 检测与真实会话握手仍会分别报告。"; style: small; color: yellow } }
+        if b.platformReady == null { Text { font: pixelFont; text: "OAR 未声明此后端的支持平台，不把“未知”当成不支持。"; style: small; color: ghMuted } }
+        if oarBackendDetails.error != null { Text { font: pixelFont; text: oarBackendDetails.error; style: small; color: red; maxLines: 2 } }
+        if oarDetail.id == b.id {
+          Row {
+            fill: width
+            gap: 5
+            Text { font: mono; text: b.steer == true ? "[steer]" : b.steer == false ? "[no-steer]" : "[steer:?]"; fontSize: 9; color: b.steer == true ? ghCyan : ghMuted }
+            Text { font: mono; text: b.images == true ? "[image]" : b.images == false ? "[text]" : "[image:?]"; fontSize: 9; color: b.images == true ? ghCyan : ghMuted }
+            Text { font: mono; text: b.subagents ? "[agents]" : "[single]"; fontSize: 9; color: b.subagents ? ghCyan : ghMuted }
+            Text { font: mono; text: len(b.mcp) > 0 ? "[mcp]" : "[no-mcp]"; fontSize: 9; color: len(b.mcp) > 0 ? ghCyan : ghMuted }
+          }
+          if oarDetail.auth != "unsupported" { Text { font: pixelFont; text: oarDetail.auth == "logged_in" ? "原生账号：已登录" : oarDetail.auth == "logged_out" ? "原生账号：未登录" : "原生账号：尚未验证；可点登录授权"; style: small; color: oarDetail.auth == "logged_in" ? ghGreen : ghMuted } }
+          if b.id != "dsh" && len(oarDetail.models) > 0 {
+            Text { font: mono; text: "MODEL // ${backendModel == "" ? "后端默认" : backendModel}"; fontSize: 9; color: ghBlue; maxLines: 2 }
+            for m in oarDetail.models.take(8) key m.id {
+              Row {
+                fill: width
+                gap: 6
+                padding: [6, 8]
+                background: backendModel == m.id || (backendModel == "" && m.default) ? alpha(ghBlue, 0.14) : pixelPanelAlt
+                onTap: { if !m.disabled { backendModel = m.id; haptic("light") } }
+                Text { font: mono; text: backendModel == m.id || (backendModel == "" && m.default) ? "[*]" : "[ ]"; fontSize: 9; color: ghGreen }
+                Text { font: pixelFont; text: "${m.providerName == "" ? "" : m.providerName + " / "}${m.name}"; style: small; color: m.disabled ? ghMuted : ghText; weight: 1; maxLines: 1 }
+              }
+            }
+          } else if b.id != "dsh" && b.installed {
+            Text { font: pixelFont; text: oarDetail.modelStatus == "ok" ? "后端没有返回可选模型，将使用它自己的默认配置。" : "模型目录不可用；启动时由后端读取默认配置。"; style: small; color: ghMuted; maxLines: 2 }
+          }
+        } else if oarBackendDetails.error == null {
+          Text { font: pixelFont; text: "正在读取账号、模型与能力…"; style: small; color: ghMuted }
+        }
+        if b.id == oarLaunchRuntime && oarLaunchOpening {
+          Text { font: pixelFont; text: "正在打开独立终端并等待 OAR 会话握手…"; style: small; color: ghBlue }
+        }
+        if b.id == oarLaunchRuntime && oarLaunchMatches && oarLaunch.phase == "ready" {
+          Text { font: pixelFont; text: "终端已回报会话就绪；请在该终端交互，关闭窗口会结束会话。"; style: small; color: ghGreen; maxLines: 2 }
+        }
+        if b.id == oarLaunchRuntime && oarLaunchMatches && oarLaunch.phase == "failed" {
+          Text { font: pixelFont; text: "启动失败：${oarLaunch.error}"; style: small; color: red; maxLines: 3 }
+        }
+        if b.id == oarLaunchRuntime && oarLaunchMatches && oarLaunch.phase == "exited" {
+          Text { font: pixelFont; text: "上一次 OAR 会话已退出，可重新打开新会话。"; style: small; color: ghMuted }
+        }
+        if b.installed {
+          Row {
+            fill: width
+            gap: 7
+            if b.id == "dsh" {
+              if connected { Box { weight: 1; onTap: { view = "chat"; haptic("light") }; ActionButton { text: "进入当前对话"; tone: "success"; compact: true } } }
+              if !connected { Box { weight: 1; onTap: { haptic("medium"); terminal("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py serve", "启动 DSH") }; ActionButton { text: "启动 DSH"; tone: "primary"; compact: true } } }
+            } else {
+              Box { weight: 1; onTap: { oarLaunchRuntime = b.id; oarLaunchRequest = now; haptic("medium"); terminal("node ~/.config/omalauncher/widgets/.dsh-whale/oar/backend.mjs chat ${sh(b.id)} ${sh(backendModel)} ${sh(snap.selected.cwd ?? "/root")} ${oarLaunchRequest}", "OAR · ${b.name}") }; ActionButton { text: "打开新 OAR 会话"; tone: "primary"; compact: true } }
+            }
+            if b.canLogin { Box { weight: 1; onTap: { haptic("light"); terminal("node ~/.config/omalauncher/widgets/.dsh-whale/oar/backend.mjs login ${sh(b.id)}", "登录 · ${b.name}") }; ActionButton { text: "登录 / 换号"; tone: "success"; compact: true } } }
+          }
+        } else if b.canInstall {
+          if len(b.installLines) > 0 {
+            Row {
+              fill: width
+              gap: 7
+              for line in b.installLines key line.line {
+                Box { weight: 1; onTap: { haptic("medium"); terminal("node ~/.config/omalauncher/widgets/.dsh-whale/oar/backend.mjs install ${sh(b.id)} ${sh(line.line)}", "安装 · ${b.name} ${line.line}") }; ActionButton { text: "安装 ${line.line}"; tone: "warning"; compact: true } }
+              }
+            }
+          } else {
+            Box { onTap: { haptic("medium"); terminal("node ~/.config/omalauncher/widgets/.dsh-whale/oar/backend.mjs install ${sh(b.id)}", "安装 · ${b.name}") }; ActionButton { text: "使用官方安装器安装"; tone: "warning"; compact: true } }
+          }
+        }
+      }
+    }
+  }
+
+  component RuntimeSettings() {
+    Column {
+      fill: width
+      gap: 8
+      Column {
+        fill: width
+        gap: 6
+        padding: 11
+        background: pixelPanelAlt
+        border: 1
+        borderColor: ghBlue
+        Row {
+          fill: width
+          align: center
+          Text { font: mono; text: "OAR // OPEN AGENT RUNTIME"; fontSize: 10; color: ghCyan; weight: 1 }
+          Text { font: mono; text: "${oarBackends.installed ?? 0}/${oarBackends.count ?? 0} CLI"; fontSize: 9; color: ghGreen }
+        }
+        Text { font: pixelFont; text: "后端是 Agent 运行时，不是下方的模型 Provider。OAR 读取真实安装、版本和能力，登录凭据由各后端自己保管。"; style: small; color: ghText; maxLines: 3 }
+        Text { font: mono; text: "${oarHost.arch ?? "…"} · ${oarHost.prootLikely == true ? "proot" : "linux"} · tmp:${oarHost.checks.temp.ok == true ? "ok" : "?"} · localhost:${oarHost.checks.loopbackIpv4.ok == true ? "ok" : "?"}"; fontSize: 9; color: oarHost.ok == false ? yellow : ghMuted; maxLines: 2 }
+        if oarHost.ok == false { Text { font: pixelFont; text: "沙箱基本检查未通过；请查看后端错误，不会把 CLI 可用误报为会话就绪。"; style: small; color: yellow; maxLines: 2 } }
+        if oarHost.checks.loopbackIpv4.ok == false { Text { font: pixelFont; text: "回环地址不可用：Kimi KAP、OpenCode 模型发现等会受影响；其他后端仍可单独尝试。"; style: small; color: yellow; maxLines: 2 } }
+        Text { font: pixelFont; text: "DSH 使用现有 Owl 对话；其他后端点“打开新 OAR 会话”会在新终端创建真实会话，不会伪装成恢复旧对话或切入 DSH。"; style: small; color: ghMuted; maxLines: 3 }
+        Row {
+          gap: 8
+          Box { weight: 1; onTap: { haptic("light"); refresh() }; ActionButton { text: "重新检测"; tone: "primary"; compact: true } }
+          Box { weight: 1; onTap: url("https://github.com/botiverse/oar"); ActionButton { text: "OAR 项目"; tone: "ghost"; compact: true } }
+        }
+      }
+      Row {
+        fill: width
+        gap: 7
+        align: center
+        Input { font: pixelFont; text: backendQuery; placeholder: "搜索后端"; weight: 1; onChange: backendQuery = value }
+        Box { onTap: { showAllBackends = !showAllBackends; haptic("light") }; ActionButton { text: showAllBackends ? "全部" : "已安装"; tone: "success"; selected: true; compact: true } }
+      }
+      if oarBackends.error != null {
+        Column {
+          fill: width
+          gap: 5
+          padding: 12
+          background: pixelPanel
+          Text { font: pixelFont; text: "OAR 检测失败"; style: body; color: red }
+          Text { font: pixelFont; text: oarBackends.error; style: small; color: ghMuted; maxLines: 3 }
+          Text { font: pixelFont; text: "需要 Node.js 24+；请重新运行安装器以安装固定版本依赖。"; style: small; color: yellow }
+        }
+      }
+      if oarBackends.error == null && len(oarFiltered) == 0 { Text { font: pixelFont; text: len(oarItems) == 0 ? "OAR 正在检测本机后端…" : "没有匹配项，可切换“全部”或清空搜索。"; style: small; color: ghMuted; padding: 12 } }
+      for b in oarFiltered key b.id { BackendCard { b: b } }
+    }
+  }
+
+  component ApiSettings() {
+    Column {
+      fill: width
+      gap: 9
+      SectionTitle { kicker: "~/settings $ runtime + provider"; title: "后端与模型"; detail: "自由选择 Agent 后端并原生启动；DSH Provider 与令牌仍走加密配置。" }
+      Row {
+        fill: width
+        gap: 6
+        Box { weight: 1; onTap: { settingsTab = "runtime"; haptic("light") }; ActionButton { text: "后端"; tone: "primary"; selected: settingsTab == "runtime"; compact: true } }
+        Box { weight: 1; onTap: { settingsTab = "api"; haptic("light") }; ActionButton { text: "API 配置"; tone: "success"; selected: settingsTab == "api"; compact: true } }
+        Box { weight: 1; onTap: { settingsTab = "advanced"; haptic("light") }; ActionButton { text: "高级"; tone: "success"; selected: settingsTab == "advanced"; compact: true } }
+      }
+      if settingsTab == "runtime" {
+        RuntimeSettings { }
+      } else if settingsTab == "advanced" {
+        Column {
+          fill: width
+          gap: 8
+          padding: 12
+          background: pixelPanel
+          border: 1
+          borderColor: pixelBorder
+          Text { font: mono; text: "~/.dsh/profiles/web"; fontSize: 11; color: ghCyan }
+          Text { font: pixelFont; text: "完整插件与模型配置"; style: body; color: ghText }
+          Text { font: pixelFont; text: "使用文本编辑器管理官方 YAML；修改插件可能需要重启 DSH。"; style: small; color: ghMuted }
+          Box { onTap: { haptic("light"); run("omarchy-edit /root/.dsh/profiles/web/cordis.patch.yml") }; ActionButton { text: "编辑 cordis.patch.yml"; tone: "primary" } }
+          Box { onTap: { haptic("light"); run("omarchy-edit /root/.config/dsh-whale/config.json") }; ActionButton { text: "连接配置" } }
+        }
+      } else {
+        Column {
+          fill: width
+          gap: 6
+          Text { font: mono; text: "// 已配置的 PROVIDERS"; fontSize: 10; color: ghMuted }
+          for p in providerProfiles key p.route {
+            Row {
+              fill: width
+              gap: 8
+              padding: [9, 10]
+              background: pixelPanel
+              border: 1
+              borderColor: pixelBorder
+              align: center
+              onTap: {
+                providerRoute = p.route
+                providerName = p.displayName
+                providerUrl = p.baseURL
+                providerApi = p.api
+                providerKey = p.apiKeyEnv
+                providerModel = len(p.models) > 0 ? p.models[0].id : ""
+                providerContext = len(p.models) > 0 ? "${p.models[0].contextWindow}" : "128000"
+                providerMaxTokens = len(p.models) > 0 ? "${p.models[0].maxTokens}" : "8192"
+                haptic("light")
+              }
+              Column {
+                weight: 1
+                Text { font: pixelFont; text: p.displayName; style: body; color: ghText; maxLines: 1 }
+                Text { font: mono; text: "${p.route} · ${len(p.models)} model"; fontSize: 9; color: ghMuted; maxLines: 1 }
+              }
+              Text { font: mono; text: get(config.credentials, p.apiKeyEnv, {}).configured ? "[key:ok]" : "[key:--]"; fontSize: 9; color: get(config.credentials, p.apiKeyEnv, {}).configured ? ghGreen : ghMuted }
+              Text { font: mono; text: "edit"; fontSize: 10; color: ghBlue }
+            }
+          }
+        }
+        Column {
+          fill: width
+          gap: 7
+          padding: 11
+          background: pixelPanel
+          border: 1
+          borderColor: ghBlue
+          Text { font: mono; text: "01 // PROVIDER"; fontSize: 10; color: ghBlue }
+          Input { font: mono; text: providerRoute; placeholder: "路由 ID，例如 agentrouter"; onChange: providerRoute = trim(value) }
+          Input { font: pixelFont; text: providerName; placeholder: "显示名称"; onChange: providerName = value }
+          Input { font: mono; text: providerUrl; placeholder: "https://example.com/v1"; onChange: providerUrl = trim(value) }
+          Row {
+            fill: width
+            align: center
+            Text { font: pixelFont; text: "协议"; style: small; color: ghMuted; weight: 1 }
+            Text { font: mono; text: providerApi; fontSize: 10; color: ghCyan; onTap: providerApi = providerApi == "openai-completions" ? "openai-responses" : providerApi == "openai-responses" ? "anthropic-messages" : "openai-completions" }
+          }
+          Text { font: mono; text: "02 // MODEL"; fontSize: 10; color: ghBlue }
+          Input { font: mono; text: providerModel; placeholder: "模型 ID，例如 step-5"; onChange: providerModel = trim(value) }
+          Row {
+            gap: 6
+            Input { font: mono; text: providerContext; placeholder: "上下文"; weight: 1; onChange: providerContext = trim(value) }
+            Input { font: mono; text: providerMaxTokens; placeholder: "最大输出"; weight: 1; onChange: providerMaxTokens = trim(value) }
+          }
+          Box {
+            onTap: {
+              let payload = {route: providerRoute, displayName: providerName, baseURL: providerUrl, api: providerApi, apiKeyEnv: providerKey, models: [{id: providerModel, name: providerModel, contextWindow: num(providerContext), maxTokens: num(providerMaxTokens)}]}
+              haptic("light")
+              reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py save-provider ${sh(toJson(payload))}")
+            }
+            ActionButton { text: "保存 Provider / Model"; tone: "success" }
+          }
+          Text { font: mono; text: "03 // API KEY"; fontSize: 10; color: ghBlue }
+          Input { font: mono; text: providerKey; placeholder: "凭据引用，例如 AGENTROUTER_API_KEY"; onChange: providerKey = trim(value) }
+          if credentialReady {
+            Input {
+              font: mono
+              password: true
+              clear: true
+              placeholder: "粘贴令牌，按回车加密保存"
+              onSubmit: {
+                if trim(providerKey) == "" {
+                  toast = "请先填写凭据引用"
+                } else if value == "" {
+                  toast = "令牌不能为空"
+                } else {
+                  tokenReply = post("https://127.0.0.1:38741/credential", {ref: trim(providerKey), value: value}, {"Authorization": "Bearer ${credentialPort.token}"}, pin: credentialPort.pin)
+                }
+              }
+            }
+            Text { font: pixelFont; text: "令牌只从密码输入框直达本机 HTTPS 通道，不会暂存或带入其他 Provider。"; style: small; color: ghMuted }
+          } else {
+            Text { font: pixelFont; text: credentialPort.error ?? "正在启动本机安全凭据通道…"; style: small; color: ghMuted }
+          }
+          Box { onTap: { haptic("medium"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py forget-token ${sh(providerKey)}") }; ActionButton { text: "删除已存令牌"; tone: "danger" } }
+        }
+      }
+    }
+  }
+
+  component AgentSettings() {
+    Column {
+      weight: 1
+      fill: width
+      gap: 10
+      scroll: true
+      SectionTitle { kicker: "~/agents $ orchestrate"; title: "子智能体"; detail: "查看真实子会话、继续对话或停止；并发与模型限制写入 DSH 设置。" }
+      AgentCrew { compact: true }
+      Column {
+        fill: width
+        gap: 6
+        padding: [9, 10]
+        background: pixelPanel
+        border: 1
+        borderColor: num(activeInput) > recommendedAgents ? yellow : pixelBorder
+        Row {
+          fill: width
+          Text { font: mono; text: "ANDROID BUDGET"; fontSize: 10; color: ghGreen; weight: 1 }
+          Text { font: mono; text: "${system.cpu.cores ?? "?"} cores · ${memoryTotal} GB"; fontSize: 9; color: ghMuted }
+        }
+        Text { font: pixelFont; text: "DSH 在本机运行时，建议最大并发 ≤ ${recommendedAgents}（约 ${memoryAvailable} GB 可用）"; style: small; color: ghText }
+        Row {
+          fill: width
+          align: center
+          Text { font: pixelFont; text: modes.saver ? "省电模式：建议不超过 2" : "按内存与 CPU 估算，不是硬性上限"; style: small; color: modes.saver ? yellow : ghMuted; weight: 1 }
+          Text { font: mono; text: "[采用 ${recommendedAgents}]"; fontSize: 11; color: ghBlue; onTap: { subagentActive = "${recommendedAgents}"; haptic("light") } }
+        }
+        if num(activeInput) > recommendedAgents { Text { font: pixelFont; text: "当前值高于本机建议；远程桌面主机可忽略，本机运行可能增加卡顿和耗电。"; style: small; color: yellow; maxLines: 3 } }
+      }
+      Row {
+        fill: width
+        gap: 7
+        padding: 10
+        background: pixelPanel
+        border: 1
+        borderColor: pixelBorder
+        Column {
+          weight: 1
+          Text { font: pixelFont; text: "最大嵌套深度"; style: small; color: ghMuted }
+          Input { font: mono; text: depthInput; onChange: subagentDepth = trim(value) }
+        }
+        Column {
+          weight: 1
+          Text { font: pixelFont; text: "最大并发"; style: small; color: ghMuted }
+          Input { font: mono; text: activeInput; onChange: subagentActive = trim(value) }
+        }
+      }
+      Row {
+        fill: width
+        padding: [5, 10]
+        background: pixelPanel
+        Text { font: pixelFont; text: "仅允许默认模型"; style: small; color: ghText; weight: 1 }
+        Text { font: mono; text: restrictAgents ? "[on]" : "[off]"; color: restrictAgents ? ghGreen : ghMuted; onTap: subagentRestrict = !restrictAgents }
+      }
+      Box {
+        onTap: {
+          let payload = {maxDepth: num(depthInput), maxActiveSubagents: num(activeInput), enabled: restrictAgents, allowedModels: [{provider: snap.defaultModel.provider ?? snap.selected.provider, model: snap.defaultModel.model ?? snap.selected.model}]}
+          haptic("light")
+          reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py save-subagents ${sh(toJson(payload))}")
+        }
+        ActionButton { text: "保存子代理配置"; tone: "success" }
+      }
+      if activeId != "" && !switching { Box { onTap: { draft = "请使用 subagent 工具创建一个并行子代理处理一个独立子任务，并在主会话汇总结果。"; view = "chat"; haptic("light") }; ActionButton { text: "派一个并行子代理任务"; tone: "primary" } } }
+      Column {
+        fill: width
+        gap: 6
+        Text { font: mono; text: "// 当前会话的 CHILDREN"; fontSize: 10; color: ghMuted }
+        if len(subagents) == 0 { Text { font: pixelFont; text: "当前会话还没有子智能体。可点上方按钮让鲸娘创建。"; style: small; color: ghMuted; padding: 10 } }
+        for s in subagents key s.id {
+          Column {
+            fill: width
+            gap: 6
+            padding: 10
+            background: pixelPanel
+            border: 1
+            borderColor: activeSubagent == s.id ? ghBlue : pixelBorder
+            Row {
+              align: center
+              onTap: { activeSubagent = activeSubagent == s.id ? "" : s.id; haptic("light") }
+              AgentAvatar { s: s; size: 48 }
+              Column {
+                weight: 1
+                Text { font: pixelFont; text: s.label; style: body; color: ghText; maxLines: 2 }
+                Text { font: mono; text: "${s.mode} · ${s.model}"; fontSize: 9; color: ghMuted; maxLines: 1 }
+              }
+            }
+            if activeSubagent == s.id && !switching {
+              if s.running { Box { onTap: { haptic("strong"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py subagent-stop ${sh(s.id)}") }; ActionButton { text: "停止这个子代理"; tone: "danger" } } }
+              if s.mode == "continuable" {
+                Input { font: pixelFont; text: subagentDraft; placeholder: "给这个子代理追加任务…"; onChange: subagentDraft = value }
+                Box { onTap: { if trim(subagentDraft) != "" { let message = subagentDraft; subagentDraft = ""; haptic("light"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py subagent-prompt ${sh(s.id)} ${sh(message)}") } }; ActionButton { text: "发送给子代理"; tone: "primary"; disabled: trim(subagentDraft) == "" } }
+              }
+            }
+          }
+        }
+      }
+      Column {
+        fill: width
+        gap: 6
+        Text { font: mono; text: "// 新会话默认 PRESET"; fontSize: 10; color: ghMuted }
+        for p in config.presets ?? [] key p.id {
+          Row {
+            fill: width
+            padding: [8, 10]
+            background: pixelPanel
+            onTap: reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py select-preset ${sh(p.id)}")
+            Text { font: mono; text: config.selectedDefault == p.id || (config.selectedDefault == "" && p.isDefault) ? "[*]" : "[ ]"; color: config.selectedDefault == p.id || (config.selectedDefault == "" && p.isDefault) ? ghGreen : ghMuted }
+            Text { font: pixelFont; text: p.name ?? p.id; style: small; color: ghText; weight: 1 }
+            Text { font: mono; text: p.id; fontSize: 9; color: ghBlue }
+          }
+        }
+      }
+    }
+  }
+
+  component Composer() {
+    Column {
+      fill: width
+      gap: 5
+      Row {
+        fill: width
+        gap: 7
+        align: bottom
+        if said.available || said.listening {
+          Box {
+            onTap: { haptic("light"); speech("toggle") }
+            ActionButton { text: said.listening ? "■" : "●"; tone: said.listening ? "danger" : "ghost"; compact: true }
+          }
+        }
+        Input {
+          font: pixelFont
+          text: draft
+          weight: 1
+          lines: keyboardOpen ? 3 : 4
+          underline: false
+          background: pixelPanel
+          placeholder: said.listening ? (said.text == "" ? "正在听…" : said.text) : len(pending) > 0 ? "也可以先给鲸娘留言…" : snap.selected.running ? "插话或排队下一条…" : "给大肥鱼派个任务…"
+          onChange: draft = value
+        }
+        if snap.selected.running {
+          Box { onTap: { haptic("strong"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py cancel ${sh(activeId)}") }; ActionButton { text: "停止"; tone: "danger"; compact: true } }
+        }
+        Box {
+          onTap: {
+            if trim(draft) != "" {
+              let message = draft
+              draft = ""
+              toast = ""
+              haptic("light")
+              reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py prompt ${sh(activeId)} ${sh(message)}")
+            }
+          }
+          ActionButton { text: "发送"; tone: "primary"; compact: true; disabled: trim(draft) == "" }
+        }
+      }
+      if toast != "" { Text { font: pixelFont; text: toast; style: small; color: actionResult != null && !actionResult.ok ? red : ghMuted; maxLines: 2 } }
+    }
+  }
+
+  Box {
     fill: true
-    gap: 10
-    padding: [16, 10, 16, 0]
+    align: center
+    DeepSeaBackground { }
+    if backdrop == "ready" { Image { src: backgroundPath; fill: true; fit: cover; opacity: 0.46; label: "像素深海背景" } }
+    Box { fill: true; background: linear(0, 0, 0, 1, [alpha(#020711, 0.38), alpha(#020711, 0.18), alpha(#020711, 0.72)]) }
+    Column {
+      width: contentMaxWidth
+      fill: height
+      gap: compactWidth || keyboardOpen ? 7 : 10
+      padding: [sidePadding, keyboardOpen ? 8 : 14, sidePadding, 0]
 
     Row {
       fill: width
       align: center
-      gap: 10
+      gap: 9
       Column {
         weight: 1
         gap: 0
-        Text { font: pixelFont; text: "DSH // WHALE.EXE"; style: title; color: foreground; maxLines: 1 }
+        Text { font: pixelFont; text: "DSH // WHALE.EXE"; style: title; color: ghText; maxLines: 1 }
         Row {
           gap: 6
           align: center
-          Text { font: pixelFont; text: "■"; fontSize: 9; color: connected ? green : muted }
-          Text { font: pixelFont; text: connected ? "已连接 · ${snap.running ?? 0} 个运行中" : "DSHarness 未连接"; style: small; color: muted }
+          Text { font: pixelFont; text: "■"; fontSize: 9; color: connected ? ghGreen : ghMuted }
+          Text { font: pixelFont; text: connected ? "已连接 · ${snap.running ?? 0} 个运行中" : "DSHarness 未连接"; style: small; color: ghMuted }
         }
       }
+      if connected { Box { onTap: { showSessions = !showSessions; haptic("light") }; ActionButton { text: showSessions ? "返回" : "会话"; tone: "ghost"; selected: showSessions; compact: true } } }
+      Box { onTap: { showSetup = !showSetup; haptic("light") }; ActionButton { text: "连接"; tone: "ghost"; selected: showSetup; compact: true } }
+    }
+
+    Row {
+      fill: width
+      gap: 4
+      scroll: true
+      Box { onTap: { view = "control"; showSessions = false; haptic("light") }; ActionButton { text: "手机"; tone: "success"; selected: view == "control"; compact: true } }
       if connected {
-        Text { font: pixelFont; text: showSessions ? "返回" : "会话"; style: small; color: accent; padding: [8, 5]; onTap: showSessions = !showSessions }
+        Box { onTap: { view = "chat"; haptic("light") }; ActionButton { text: "对话"; tone: "primary"; selected: view == "chat"; compact: true } }
+        Box { onTap: { view = "work"; haptic("light") }; ActionButton { text: "工作台"; tone: "primary"; selected: view == "work"; compact: true } }
       }
-      Text { font: pixelFont; text: "连接"; style: small; color: muted; padding: [8, 0, 8, 5]; onTap: showSetup = !showSetup }
+      Box { onTap: { view = "android"; haptic("light") }; ActionButton { text: "应用"; tone: "success"; selected: view == "android"; compact: true } }
+      Box { onTap: { view = "desktop"; haptic("light") }; ActionButton { text: "桌面"; tone: "success"; selected: view == "desktop"; compact: true } }
+      if connected {
+        Box { onTap: { view = "agents"; haptic("light") }; ActionButton { text: "子代理"; tone: "success"; selected: view == "agents"; compact: true } }
+      }
+      Box { onTap: { view = "settings"; haptic("light") }; ActionButton { text: "设置"; tone: "success"; selected: view == "settings"; compact: true } }
+    }
+
+    if view != "control" && androidBusy {
+      Row {
+        fill: width
+        align: center
+        padding: [5, 10]
+        background: alpha(yellow, 0.08)
+        Text { font: pixelFont; text: "手机操作 ${androidAction.state} · 来自设备级任务"; style: small; color: yellow; weight: 1; onTap: view = "control" }
+        Box { onTap: { haptic("strong"); androidStopReply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py android-stop") }; ActionButton { text: "停止手机"; tone: "danger"; compact: true } }
+      }
     }
 
     if showSetup {
@@ -161,26 +1659,42 @@ face "dsh-whale" {
         padding: 14
         background: pixelPanelAlt
         border: 2
-        borderColor: accent
+        borderColor: ghBlue
         radius: 0
         Row {
           align: center
           Text { font: pixelFont; text: "连接真实 DSH 会话"; style: title; weight: 1 }
-          Text { font: pixelFont; text: "关闭"; style: small; color: muted; onTap: showSetup = false }
+          Box { onTap: { showSetup = false; haptic("light") }; ActionButton { text: "关闭"; tone: "ghost"; compact: true } }
         }
-        Text { font: pixelFont; text: "1. 在终端运行 dsh web，复制它输出的完整地址（包含 token）。"; style: small; maxLines: 3 }
+        Text { font: pixelFont; text: "本机可直接点下方“启动 DSH”，完整 token 地址会安全写入配置；终端窗口需保持打开。"; style: small; color: ghGreen; maxLines: 3 }
+        Text { font: pixelFont; text: "手动或远程连接：1. 运行 dsh web，复制完整地址（包含 token）。"; style: small; maxLines: 3 }
         Text { font: pixelFont; text: "2. 写入 ~/.config/dsh-whale/config.json："; style: small; maxLines: 2 }
-        Text { font: pixelFont; text: '{"launchUrl":"http://127.0.0.1:3080/?token=..."}'; fontSize: 10; color: cyan }
-        Text { font: pixelFont; text: "文件权限应为 600。令牌不会写进 OWL。鲸娘素材归 DSH Go / DSH-TUI 原作者所有；Zpix 字体由 SolidZORO 授权个人项目使用。"; style: small; color: muted; maxLines: 3 }
+        Text { font: pixelFont; text: '{"launchUrl":"http://127.0.0.1:3080/?token=..."}'; fontSize: 10; color: ghCyan }
+        Text { font: pixelFont; text: "远程 DSH 主机必须使用 HTTPS；明文 HTTP 仅允许本机回环地址。"; style: small; color: ghMuted }
+        Text { font: pixelFont; text: "文件权限应为 600。令牌不会写进 OWL。鲸娘素材归 DSH Go / DSH-TUI 原作者所有；Zpix 字体由 SolidZORO 授权个人项目使用。"; style: small; color: ghMuted; maxLines: 3 }
         Row {
           gap: 8
-          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "编辑配置"; onTap: terminal("mkdir -p ~/.config/dsh-whale && chmod 700 ~/.config/dsh-whale && touch ~/.config/dsh-whale/config.json && chmod 600 ~/.config/dsh-whale/config.json && omarchy-edit ~/.config/dsh-whale/config.json") }
-          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "重试"; onTap: { showSetup = false; refresh() } }
+          if snap.canStartLocal == true { Box { weight: 1; onTap: { haptic("medium"); terminal("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py serve", "启动 DSH") }; ActionButton { text: "启动 DSH"; tone: "success" } } }
+          Box { weight: 1; onTap: { haptic("light"); terminal("mkdir -p ~/.config/dsh-whale && chmod 700 ~/.config/dsh-whale && touch ~/.config/dsh-whale/config.json && chmod 600 ~/.config/dsh-whale/config.json && omarchy-edit ~/.config/dsh-whale/config.json") }; ActionButton { text: "编辑配置"; tone: "primary" } }
+          Box { weight: 1; onTap: { haptic("light"); showSetup = false; refresh() }; ActionButton { text: "重试" } }
         }
       }
     }
 
-    if !connected {
+    if view == "control" {
+      PhoneControl { }
+    } else if view == "android" {
+      AndroidApps { }
+    } else if view == "desktop" {
+      DesktopControls { }
+    } else if view == "settings" {
+      Column {
+        weight: 1
+        fill: width
+        scroll: true
+        ApiSettings { }
+      }
+    } else if !connected {
       Box {
         weight: 1
         fill: width
@@ -193,8 +1707,8 @@ face "dsh-whale" {
         Column {
           align: center
           padding: 18
-          Text { font: pixelFont; text: "鲸娘等待上岗"; style: title; color: foreground }
-          Text { font: pixelFont; text: "连接后会跟随真实 session 切换动作"; style: small; color: muted }
+          Text { font: pixelFont; text: "鲸娘等待上岗"; style: title; color: ghText }
+          Text { font: pixelFont; text: "连接后会跟随真实 session 切换动作"; style: small; color: ghMuted }
         }
       }
       Column {
@@ -203,15 +1717,19 @@ face "dsh-whale" {
         padding: 14
         background: pixelPanelAlt
         radius: 0
-        Text { font: pixelFont; text: snap.error ?? "正在连接…"; style: body; color: foreground }
-        Text { font: pixelFont; text: "运行 dsh web，将带 token 的完整地址保存到本机配置。点右上角「连接」查看格式。"; style: small; color: muted; maxLines: 3 }
+        Text { font: pixelFont; text: snap.error ?? live.error ?? "正在连接…"; style: body; color: ghText }
+        Text { font: pixelFont; text: "运行 dsh web，将带 token 的完整地址保存到本机配置。点右上角「连接」查看格式。"; style: small; color: ghMuted; maxLines: 3 }
         Row {
           gap: 8
-          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "连接指南"; onTap: showSetup = true }
-          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "刷新"; onTap: refresh() }
+          if snap.canStartLocal == true { Box { weight: 1; onTap: { haptic("medium"); terminal("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py serve", "启动 DSH") }; ActionButton { text: "启动 DSH"; tone: "success"; compact: true } } }
+          Box { weight: 1; onTap: { showSetup = true; haptic("light") }; ActionButton { text: "连接指南"; tone: "primary"; compact: true } }
+          Box { weight: 1; onTap: { haptic("light"); refresh() }; ActionButton { text: "刷新"; compact: true } }
         }
       }
     } else if showSessions {
+      if chooseDirectory {
+        DirectoryPicker { }
+      } else {
       Column {
         weight: 1
         fill: width
@@ -220,7 +1738,7 @@ face "dsh-whale" {
         Row {
           align: center
           Text { font: pixelFont; text: "选择会话"; style: title; weight: 1 }
-          Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "新建"; onTap: reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py create") }
+          Box { onTap: { chooseDirectory = true; directoryPath = ""; haptic("light") }; ActionButton { text: "新建"; tone: "success"; compact: true } }
         }
         if len(snap.sessions ?? []) == 0 {
           Column {
@@ -228,7 +1746,7 @@ face "dsh-whale" {
             align: center
             gap: 8
             Text { font: pixelFont; text: "还没有会话"; style: title }
-            Text { font: pixelFont; text: "新建一个，鲸娘就可以开始工作。"; style: muted }
+            Text { font: pixelFont; text: "新建一个，鲸娘就可以开始工作。"; color: ghMuted }
           }
         }
         for s in snap.sessions ?? [] key s.id {
@@ -236,22 +1754,23 @@ face "dsh-whale" {
             fill: width
             gap: 10
             padding: 12
-            background: s.id == activeId ? alpha(accent, 0.14) : pixelPanel
+            background: s.id == activeId ? alpha(ghBlue, 0.14) : pixelPanel
             border: s.id == activeId ? 2 : 0
-            borderColor: accent
+            borderColor: ghBlue
             radius: 0
             align: center
-            onTap: { selected = s.id; showSessions = false }
-            Text { font: pixelFont; text: "■"; color: s.running ? green : muted; fontSize: 10 }
+            onTap: { selected = s.id; showSessions = false; showModels = false; showExport = false; view = "chat"; answers = {}; customAnswers = {}; haptic("light") }
+            Text { font: pixelFont; text: "■"; color: s.running ? ghGreen : ghMuted; fontSize: 10 }
             Column {
               weight: 1
               gap: 3
               Text { font: pixelFont; text: s.title; bold: s.id == activeId; maxLines: 1 }
-              Text { font: pixelFont; text: "${s.model} · ${fmtAgo(s.updatedAt / 1000, now)}"; style: small; color: muted; maxLines: 1 }
+              Text { font: pixelFont; text: "${s.model} · ${fmtAgo(s.updatedAt / 1000, now)}"; style: small; color: ghMuted; maxLines: 1 }
             }
-            Text { font: pixelFont; text: s.running ? "运行中" : "打开"; style: small; color: s.running ? green : accent }
+            Text { font: pixelFont; text: s.running ? "运行中" : "打开"; style: small; color: s.running ? ghGreen : ghBlue }
           }
         }
+      }
       }
     } else {
       Row {
@@ -264,122 +1783,179 @@ face "dsh-whale" {
         Column {
           weight: 1
           gap: 3
-          Text { font: pixelFont; text: snap.selected.title ?? "未选择会话"; bold: true; maxLines: 1 }
-          Text { font: pixelFont; text: "${snap.selected.model ?? "默认模型"} · ${snap.selected.cwd ?? ""}"; style: small; color: muted; maxLines: 1 }
-        }
-        if snap.selected.running {
-          Text { font: pixelFont; text: "LIVE"; style: small; color: green }
-        }
-      }
-
-      Box {
-        weight: 1
-        fill: width
-        background: pixelPanelAlt
-        border: 2
-        borderColor: pixelBorder
-        radius: 0
-        clip: true
-        Whale { }
-        Column {
-          padding: [14, 12]
-          gap: 3
-          Text { font: pixelFont; text: "STATE // 当前状态"; fontSize: 9; color: muted; letterSpacing: 1.4 }
-          Text { font: pixelFont; text: moodLabel; style: title; color: moodColor }
-          if snap.selected.running && (mood == "working" || mood == "thinking") {
-            Text { font: pixelFont; text: "session 正在实时更新"; style: small; color: muted }
+          Text { font: pixelFont; text: switching ? "正在打开会话…" : (snap.selected.title ?? "没有会话 · 点上方「会话」新建"); bold: true; maxLines: 1 }
+          Row {
+            gap: 5
+            Text { font: pixelFont; text: "${snap.selected.provider ?? snap.defaultModel.provider ?? "默认"} / ${snap.selected.model ?? snap.defaultModel.model ?? "选择模型"} ▾"; style: small; color: ghBlue; maxLines: 1; onTap: { if activeId != "" && !switching { showModels = !showModels; haptic("light") } } }
+            Text { font: pixelFont; text: "· ${snap.selected.cwd ?? ""}"; style: small; color: ghMuted; maxLines: 1; weight: 1 }
           }
         }
-      }
-
-      Row {
-        fill: width
-        padding: [8, 4]
-        background: pixelPanel
-        radius: 0
-        Stat { label: "TOKENS"; value: fmtNum(snap.stats.tokens ?? 0, {compact: true}); tint: cyan }
-        Stat { label: "轮次"; value: "${snap.stats.turns ?? 0}" }
-        Stat { label: "步骤"; value: "${snap.stats.steps ?? 0}" }
-        Stat { label: "待办"; value: "${len(todos.filter(t => t.status != "completed"))}"; tint: len(todos.filter(t => t.status != "completed")) > 0 ? yellow : green }
-      }
-
-      if len(todos) > 0 && !shortScreen {
-        Column {
-          fill: width
-          gap: 5
-          padding: [10, 12]
-          background: pixelPanel
-          radius: 0
-          Text { font: pixelFont; text: "任务清单"; style: label; color: muted }
-          for t in todos.take(3) {
-            Row {
-              gap: 8
-              Text { font: pixelFont; text: t.status == "completed" ? "[x]" : t.status == "in_progress" ? "[>]" : "[ ]"; color: t.status == "completed" ? green : t.status == "in_progress" ? accent : muted }
-              Text { font: pixelFont; text: t.content; style: small; color: t.status == "completed" ? muted : foreground; maxLines: 1; weight: 1 }
-            }
-          }
-        }
-      }
-
-      Column {
-        fill: width
-        height: shortScreen ? 130 : 180
-        gap: 7
-        padding: [10, 12]
-        background: pixelPanel
-        radius: 0
-        scroll: true
-        Text { font: pixelFont; text: "WORK LOG // 工作过程"; style: label; color: muted }
-        if len(events) == 0 {
-          Text { font: pixelFont; text: "等待第一条工作事件…"; style: small; color: muted }
-        }
-        for e in reverse(events) key e.seq {
-          EventLine { e: e }
-        }
-      }
-
-      if activeId != "" {
-        Row {
-          fill: width
-          gap: 8
-          align: bottom
-          Input {
-            font: pixelFont
-            text: draft
-            weight: 1
-            placeholder: snap.selected.running ? "插话或排队下一条…" : "给鲸娘派个任务…"
-            onChange: draft = value
-            onSubmit: {
-              if trim(value) != "" {
-                draft = ""
-                reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py prompt ${sh(activeId)} ${sh(value)}")
+        Popup {
+          visible: showModels
+          onDismiss: showModels = false
+          Column {
+            width: 280
+            gap: 7
+            padding: 12
+            Text { font: pixelFont; text: "选择当前会话模型"; style: title }
+            Text { font: pixelFont; text: "AgentRouter 使用 Pi 已保存的 API 凭据"; style: small; color: ghMuted }
+            for m in snap.models ?? [] key "${m.provider}/${m.id}" {
+              Row {
+                fill: width
+                padding: 8
+                background: m.provider == snap.selected.provider && m.id == snap.selected.model ? alpha(ghBlue, 0.15) : transparent
+                onTap: { showModels = false; haptic("light"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py select-model ${sh(activeId)} ${sh(m.provider)} ${sh(m.id)}") }
+                Text { font: pixelFont; text: "${m.providerName} / ${m.name}"; style: small; color: ghText; weight: 1 }
+                if m.provider == snap.defaultModel.provider && m.id == snap.defaultModel.model { Text { font: pixelFont; text: "默认"; style: small; color: ghGreen } }
               }
             }
           }
-          if snap.selected.running {
-            Button { radius: 0; border: 2; borderColor: pixelBorder; background: pixelPanelAlt; text: "停止"; color: red; onTap: reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py cancel ${sh(activeId)}") }
-          }
-          Button {
-            radius: 0
+        }
+        if activeId != "" && !switching { Box { onTap: { showExport = !showExport; haptic("light") }; ActionButton { text: "导出"; tone: "ghost"; compact: true } } }
+        ExportMenu { }
+        if snap.selected.running { Text { font: pixelFont; text: "LIVE"; style: small; color: ghGreen } }
+      }
+
+      if view == "chat" {
+        if !keyboardOpen {
+          Box {
+            fill: width
+            height: shortScreen ? 120 : 154
+            background: pixelPanelAlt
             border: 2
             borderColor: pixelBorder
-            background: pixelPanelAlt
-            text: "发送"
-            onTap: {
-              if trim(draft) != "" {
-                let message = draft
-                draft = ""
-                reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py prompt ${sh(activeId)} ${sh(message)}")
-              }
+            radius: 0
+            clip: true
+            Whale { }
+            Column {
+              padding: [10, 12]
+              gap: 2
+              Text { font: pixelFont; text: "STATE // ${moodLabel}"; fontSize: 10; color: moodColor }
+              if reaction != "" { Text { font: pixelFont; text: reaction == "tickle" ? "好痒呀" : "戳一戳"; style: small; color: ghBlue } }
             }
           }
         }
+
+        if !keyboardOpen {
+          Row {
+            fill: width
+            padding: [3, 4]
+            Text { font: pixelFont; text: "${fmtNum(snap.stats.tokens ?? 0, {compact: true})} TOKENS"; fontSize: 10; color: ghCyan }
+            Text { font: pixelFont; text: "${snap.stats.turns ?? 0} 轮 · ${snap.stats.steps ?? 0} 步"; fontSize: 10; color: ghMuted; weight: 1; align: end }
+          }
+        }
+
+        Column {
+          weight: 1
+          fill: width
+          gap: 10
+          padding: [4, 2]
+          lazy: true
+          reverse: true
+          onPull: refresh()
+          if len(messages) == 0 {
+            Column {
+              align: center
+              gap: 10
+              padding: 24
+              Text { font: pixelFont; text: activeId == "" ? "先建一个会话" : "和大肥鱼开始对话"; style: title }
+              Text { font: pixelFont; text: "回复、思考、工具调用和错误都会显示在这里。长按消息可复制或分享。"; style: small; color: ghMuted; align: center }
+              if activeId == "" { Box { onTap: { haptic("light"); reply = run("python3 ~/.config/omalauncher/widgets/dsh-whale-bridge.py create") }; ActionButton { text: "新建会话"; tone: "success" } } }
+            }
+          }
+          for m in reverse(messages) key m.key {
+            MessageRow { m: m }
+          }
+        }
+
+        for r in pending.take(1) key r.id {
+          if r.kind == "approval" { ApprovalCard { r: r } } else { QuestionCard { r: r } }
+        }
+        if activeId != "" && !switching { Composer { } } else if switching { Text { font: pixelFont; text: "正在打开会话，请稍候…"; style: small; color: ghMuted; align: center; padding: 10 } }
+      } else if view == "work" {
+        Column {
+          weight: 1
+          fill: width
+          gap: 10
+          scroll: true
+          Box {
+            fill: width
+            height: shortScreen ? 190 : 260
+            background: pixelPanelAlt
+            border: 2
+            borderColor: pixelBorder
+            radius: 0
+            clip: true
+            Whale { }
+            Column {
+              padding: [14, 12]
+              gap: 3
+              Text { font: pixelFont; text: "STATE // 当前状态"; fontSize: 9; color: ghMuted; letterSpacing: 1.4 }
+              Text { font: pixelFont; text: moodLabel; style: title; color: moodColor }
+              if snap.selected.running && (mood == "working" || mood == "thinking") { Text { font: pixelFont; text: "session 正在实时更新"; style: small; color: ghMuted } }
+            }
+          }
+
+          AgentCrew { }
+
+          Row {
+            fill: width
+            padding: [8, 4]
+            background: pixelPanel
+            radius: 8 * corners
+            Stat { label: "TOKENS"; value: fmtNum(snap.stats.tokens ?? 0, {compact: true}); tint: ghCyan }
+            Stat { label: "轮次"; value: "${snap.stats.turns ?? 0}" }
+            Stat { label: "步骤"; value: "${snap.stats.steps ?? 0}" }
+            Stat { label: "待办"; value: "${len(todos.filter(t => t.status != "completed"))}"; tint: len(todos.filter(t => t.status != "completed")) > 0 ? yellow : ghGreen }
+          }
+
+          Row {
+            fill: width
+            align: center
+            padding: [4, 2]
+            Text { font: pixelFont; text: "Android 完成与确认提醒"; style: small; color: ghMuted; weight: 1 }
+            Text { font: pixelFont; text: alerts ? "已开启" : "已关闭"; style: small; color: alerts ? ghGreen : ghMuted; onTap: { alerts = !alerts; haptic("light") } }
+          }
+
+          if len(todos) > 0 {
+            Column {
+              fill: width
+              gap: 5
+              padding: [10, 12]
+              background: pixelPanel
+              radius: 0
+              Text { font: pixelFont; text: "任务清单"; style: label; color: ghMuted }
+              for t in todos.take(4) {
+                Row {
+                  gap: 8
+                  Text { font: pixelFont; text: t.status == "completed" ? "[x]" : t.status == "in_progress" ? "[>]" : "[ ]"; color: t.status == "completed" ? ghGreen : t.status == "in_progress" ? ghBlue : ghMuted }
+                  Text { font: pixelFont; text: t.content; style: small; color: t.status == "completed" ? ghMuted : ghText; maxLines: 2; weight: 1 }
+                }
+              }
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 7
+            padding: [10, 12]
+            background: pixelPanel
+            radius: 0
+            Text { font: pixelFont; text: "WORK LOG // 工作过程"; style: label; color: ghMuted }
+            if len(events) == 0 { Text { font: pixelFont; text: "等待第一条工作事件…"; style: small; color: ghMuted } }
+            for e in reverse(events) key e.seq {
+              EventLine { e: e }
+            }
+          }
+        }
+        if activeId != "" && !switching { Composer { } } else if switching { Text { font: pixelFont; text: "正在打开会话，请稍候…"; style: small; color: ghMuted; align: center; padding: 10 } }
+      } else if view == "agents" {
+        AgentSettings { }
       }
-      if reply != null && !reply.ok {
-        Text { font: pixelFont; text: reply.error ?? "操作失败"; style: small; color: red; maxLines: 2 }
-      }
+      if view != "chat" && toast != "" { Text { font: pixelFont; text: toast; style: small; color: actionResult != null && !actionResult.ok ? red : ghMuted; maxLines: 2 } }
     }
 
     Spacer { height: screenInset }
+    }
   }
 }
